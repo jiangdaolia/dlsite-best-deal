@@ -1,16 +1,20 @@
-# DLsite 优惠助手：史低、语言比较与分单购买
+# DL Price Tracker + DLsite 优惠助手
 
-这是 [jiangdaolia/dlsite-best-deal](https://github.com/jiangdaolia/dlsite-best-deal) 的改进 fork，保留 [syoius/dlTracker4TamperMonkey](https://github.com/syoius/dlTracker4TamperMonkey) 和 [Cassandra-fox/dlTracker](https://github.com/Cassandra-fox/dlTracker) 的署名与 MIT 许可证。历史价格来源为 [DLwatcher](https://dlwatcher.com/)。
+本项目直接基于 [syoius/dlTracker4TamperMonkey](https://github.com/syoius/dlTracker4TamperMonkey) 修改和扩展；该项目又基于 [Cassandra-fox/dlTracker](https://github.com/Cassandra-fox/dlTracker) 改写。史低和公开价格走势数据来自 [DLwatcher](https://dlwatcher.com/)。项目继续采用 MIT 许可证并保留原作者署名。
 
 价格、语言比较与分单购买优化由 [Reyanna0o0](https://github.com/Reyanna0o0) 贡献；提交记录保留贡献者署名。
 
-## v0.7.3 开发版
+## 正式版安装
 
-本次变更尚未发布 Release。测试安装请使用当前分支的 [主脚本](userscript/dl-price-tracker.user.js)（Raw / 下载后交给 Tampermonkey、Violentmonkey 或兼容用户脚本的浏览器安装）。
+**[安装 DLsite 优惠助手 + 史低 v0.6.106](https://cdn.jsdelivr.net/gh/jiangdaolia/dlsite-best-deal@8fff2201e154dd902dea501bef47821ad5e61925/userscript/dl-price-tracker.user.js)**
 
-更新源指向 `Reyanna0o0/dlsite-best-deal` 的最新 Release 附件，发布前不会收到这个 fork 的自动更新。为便于覆盖已有安装，保留原脚本的名称和 namespace；不要同时启用两份脚本。诊断脚本 `dlsite-coupon-reader.user.js` 不需要日常安装。
+安装链接固定到已发布 v0.6.106 的代码提交，避免缓存返回旧版。桌面端可使用 Tampermonkey、Violentmonkey；Via 等支持 `.user.js` 的手机浏览器可直接打开安装链接。也可从 [正式 Releases](https://github.com/jiangdaolia/dlsite-best-deal/releases) 下载 `dl-price-tracker.user.js` 附件。
 
-## 本次改进
+自动更新与版本检查仍指向 `jiangdaolia/dlsite-best-deal`。不要同时启用两份主脚本；诊断脚本 `dlsite-coupon-reader.user.js` 不需要日常安装。
+
+## 本 PR 待合并改进
+
+以下新功能属于本 PR 的待合并内容，尚未包含在上面的正式版中。是否合并及后续发布版本由项目维护者决定。测试本 PR 请使用当前分支的 [主脚本](userscript/dl-price-tracker.user.js)（Raw / 下载后交给用户脚本管理器安装）。
 
 - **紧凑价格**：沿用当前价、绿色史低与 OFF、蓝色趋势按钮的布局。主价格区只显示平台价格，优惠券表由“显示可用优惠券”开关控制，默认收起。
 - **按钮适配**：详情购买栏的价格和趋势按钮等宽对齐，史低与 OFF 优先同行；手机端扩大可点区域，列表与购物车保持紧凑布局。
@@ -20,6 +24,8 @@
 - **语言比较**：兼容新版语言链接结构，区分原作品、语言版本与具体译者商品。按实际译者商品的平台现价与折扣比较，不叠加优惠券；同语言父编号用于史低。无法读取时允许重试，不再假报“无其他语言”。
 
 ## 使用方式
+
+以下使用方式适用于本 PR 的测试代码。
 
 1. 在 DLsite 正常登录，打开购物车。
 2. 在“立即购买”或“稍后再买”作品下方勾选“加入分单计算”。

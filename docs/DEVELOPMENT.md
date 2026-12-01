@@ -77,13 +77,13 @@ git diff --check
 
 功能变更应增加对应回归测试。文档变更至少检查 Markdown 链接、版本号、安装链接和 `git diff --check`；发布前仍执行完整测试。
 
-## 分支与发布
+## 发布
 
-- 当前 fork 为 `Reyanna0o0/dlsite-best-deal`；`publish` 指向该仓库，`origin` 指向 `jiangdaolia/dlsite-best-deal`，仅作上游对照。
-- 功能修改在独立分支提交、推送，并向 fork 的 `main` 创建 PR。推送开发分支不等于合并或发布 Release。
-- `@namespace` 保留旧值，以便替换已有安装；首页、反馈地址、自动更新和版本检查指向当前 fork。
-- 发布 Release 时需要同时提供 `dl-price-tracker.user.js` 附件，才能启用脚本的最新 Release 更新地址。开发版未发布时不宣称该下载入口已可用。
-- 发布前检查元数据版本、`APP_VERSION` 和 `RELEASE_NOTES` 一致，并执行完整测试。
+- `origin` 是上游比较仓库，不得作为发布目标。
+- 只使用 `git push publish main` 发布。
+- 用户已确认：代码或文档修改完成并通过检查后直接提交、推送，不再等待单独的“上传”指令。
+- 主脚本版本更新时，先提交并推送代码，再把 README 安装链接固定到代码提交的完整哈希，单独提交并推送。
+- 发布后确认工作树干净、脚本元数据版本与 `APP_VERSION` 一致。
 
 ## 上游对照
 

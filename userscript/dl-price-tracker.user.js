@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DLsite 最优买法 + 史低
 // @namespace    https://github.com/jiangdaolia/dlsite-best-deal
-// @version      0.7.3
+// @version      0.6.106
 // @description  在 DLsite 页面显示平台现价与史低、比较语言版本，并按官方优惠券提供分单建议
 // @author       Syoius & Cassandra-fox; coupon insights maintained by jiangdaolia; purchasing improvements by Reyanna0o0
 // @license      MIT
@@ -12,16 +12,16 @@
 // @connect      dlwatcher.com
 // @connect      data.jsdelivr.com
 // @connect      api.github.com
-// @homepageURL  https://github.com/Reyanna0o0/dlsite-best-deal
-// @supportURL   https://github.com/Reyanna0o0/dlsite-best-deal/issues
+// @homepageURL  https://github.com/jiangdaolia/dlsite-best-deal
+// @supportURL   https://github.com/jiangdaolia/dlsite-best-deal/issues
 // 更新地址必须是「会移动」的地址，不能钉死某个版本：
 // 之前写成 @v0.6.90 这种固定 tag，脚本里记的地址永远指向它自己，
 // 于是「检查更新」永远看到同一版本 → 表现为「油猴无法更新」。
 // 也不要用 jsDelivr 的 @latest：它的 tag 解析缓存很顽固，实测同一时刻
 // 能返回 0.6.87、0.6.90 等好几版之前的文件（2026-10-25）。这里用 GitHub
 // 官方的「最新 release 附件」永久地址，内容永远指向最新一版、没有任何解析缓存。
-// @updateURL    https://github.com/Reyanna0o0/dlsite-best-deal/releases/latest/download/dl-price-tracker.user.js
-// @downloadURL  https://github.com/Reyanna0o0/dlsite-best-deal/releases/latest/download/dl-price-tracker.user.js
+// @updateURL    https://github.com/jiangdaolia/dlsite-best-deal/releases/latest/download/dl-price-tracker.user.js
+// @downloadURL  https://github.com/jiangdaolia/dlsite-best-deal/releases/latest/download/dl-price-tracker.user.js
 // ==/UserScript==
 
 (function () {
@@ -31,7 +31,7 @@
   // derived from Cassandra-fox/dlTracker. See README and LICENSE for details.
 
   const APP_NAME = "DL Price Tracker";
-  const APP_VERSION = "0.7.3";
+  const APP_VERSION = "0.6.106";
   const saleHistoryRequests = new Map();
   const SALE_HISTORY_NOT_FOUND_TTL_MS = 10 * 60 * 1000;
 
@@ -72,7 +72,7 @@
   const BROWSE_HIDE_CARTED_STORAGE_KEY = "dltracker-browse-hide-carted";
   const BROWSE_SORT_MODE_NATIVE = "native";
   const UPDATE_NOTICE_SEEN_VERSION_KEY = "dltracker-update-notice-seen-version";
-  const UPDATE_REPO = "Reyanna0o0/dlsite-best-deal";
+  const UPDATE_REPO = "jiangdaolia/dlsite-best-deal";
   const UPDATE_BANNER_CLASSNAME = "dltracker-update-banner";
   const UPDATE_CHECK_STORAGE_KEY = "dltracker-update-check-at";
   const UPDATE_DISMISSED_VERSION_KEY = "dltracker-update-dismissed-version";
@@ -116,26 +116,6 @@
   const MAX_PRODUCT_METADATA_BATCH = 100;
   const MAX_PRODUCT_METADATA_ENTRIES = 2000;
   const RELEASE_NOTES = {
-    "0.7.3": [
-      "详情购买栏中的当前价、史低与趋势按钮恢复等宽对齐，历史折扣优先与价格同行",
-      "手机端价格和语言比较按钮增大触控区域，窄屏自动换行，不影响桌面列表的紧凑布局",
-    ],
-    "0.7.2": [
-      "修复官网重绘价格后价签丢失或分单建议未及时失效的问题",
-      "历史来源切换时隔离旧最低价，避免原作历史混入其他语言；最低价与当时原价和折扣成对保留",
-    ],
-    "0.7.1": [
-      "恢复当前价、史低 OFF 和趋势按钮的紧凑布局，可用优惠券表由独立开关控制",
-      "史低优先将没有历史或折扣记录的作品排在最后，不再把原价误判为当前史低",
-      "语言比较只展示平台现价与折扣，叠券金额和购买判断统一放入分单建议",
-      "分单作品仿照购物车显示封面与名称，按订单分组，编号收进次要详情",
-    ],
-    "0.7.0": [
-      "修正满减金额与整单用券范围，当前单买价和需凑单条件分开展示",
-      "恢复独立史低优先开关，历史折扣使用历史原价，人民币折算标明约数",
-      "购物车和稍后再买支持多选，按官方优惠券生成合法分单方案与少分单备选",
-      "兼容新版语言选择结构，按实际译者商品比价，读取失败可重新尝试",
-    ],
     "0.6.106": [
       "修复简中等翻译作品点击史低返回404：译者购买子编号改查同语言作品父编号，弹窗明确标注两个编号，不借用日语原版历史",
       "真正未收录时显示暂无记录，不再提示稍后重试；缺失结果缓存10分钟，避免反复请求",
