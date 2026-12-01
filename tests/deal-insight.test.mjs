@@ -302,12 +302,12 @@ test("同一平台活动24小时内不重复读取且到期后立即停用", () 
 
 test("史低优先为独立开关，关闭后按所选字段稳定排序", () => {
   const entries = [
-    { id: "A", isNewLowest: false, reachRank: 80, hypotheticalPrice: 300, order: 0 },
-    { id: "B", isNewLowest: true, reachRank: 60, hypotheticalPrice: 200, order: 1 },
-    { id: "C", isNewLowest: true, reachRank: 80, hypotheticalPrice: 400, order: 2 },
+    { id: "A", isNewLowest: false, platformDiscountRate: 80, currentPrice: 300, order: 0 },
+    { id: "B", isNewLowest: true, platformDiscountRate: 60, currentPrice: 200, order: 1 },
+    { id: "C", isNewLowest: true, platformDiscountRate: 80, currentPrice: 400, order: 2 },
   ];
   assert.deepEqual(
-    entries.toSorted((a, b) => compareDealSortEntries(a, b, "reach")).map((x) => x.id),
+    entries.toSorted((a, b) => compareDealSortEntries(a, b, "discount")).map((x) => x.id),
     ["A", "C", "B"],
   );
   assert.deepEqual(
@@ -315,12 +315,12 @@ test("史低优先为独立开关，关闭后按所选字段稳定排序", () =>
     ["B", "A", "C"],
   );
   assert.deepEqual(
-    entries.toSorted((a, b) => compareDealSortEntries(a, b, "reach", true)).map((x) => x.id),
+    entries.toSorted((a, b) => compareDealSortEntries(a, b, "discount", true)).map((x) => x.id),
     ["C", "B", "A"],
   );
 });
 
-test("低价优先使用本次可到后的假设价格", () => {
+test("购买建议保留本次可到价格计算，平台排序不使用此价格", () => {
   assert.equal(
     calculateHypotheticalPrice({ officialPrice: 1000 }, { totalRate: 80 }),
     200,

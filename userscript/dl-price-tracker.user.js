@@ -57,7 +57,7 @@
   const BUY_LATER_SORT_STORAGE_KEY = "dltracker-buy-later-sort-enabled";
   const BUY_LATER_SORT_MODE_STORAGE_KEY = "dltracker-buy-later-sort-mode";
   const BUY_LATER_SORT_MODE_LOWEST = "lowest";
-  const BUY_LATER_SORT_MODE_REACH = "reach";
+  const BUY_LATER_SORT_MODE_DISCOUNT = "discount";
   const BUY_LATER_SORT_MODE_PRICE = "price";
   const BUY_LATER_SORT_MODE_PLATFORM_EXPIRY = "platform-expiry";
   const BROWSE_SORT_MODE_STORAGE_KEY = "dltracker-browse-sort-mode";
@@ -2723,11 +2723,11 @@
       }
       return a.order - b.order;
     }
-    if (mode === "reach" && a.reachRank !== b.reachRank) {
-      return b.reachRank - a.reachRank;
+    if (mode === "discount" && a.platformDiscountRate !== b.platformDiscountRate) {
+      return b.platformDiscountRate - a.platformDiscountRate;
     }
-    if (mode === "price" && a.hypotheticalPrice !== b.hypotheticalPrice) {
-      return a.hypotheticalPrice - b.hypotheticalPrice;
+    if (mode === "price" && a.currentPrice !== b.currentPrice) {
+      return a.currentPrice - b.currentPrice;
     }
     return a.order - b.order;
   }
@@ -5027,9 +5027,11 @@
     return snapshot;
   }
 
-  function nativePriceText(node) {
+  function nativePriceText(node, { priceKind = "all" } = {}) {
     if (!node) return "";
     const clean = node.cloneNode(true);
+    const sourceNodes = priceKind === "all" ? [] : [node, ...(node.querySelectorAll?.("*") || [])];
+    const copiedNodes = priceKind === "all" ? [] : [clean, ...(clean.querySelectorAll?.("*") || [])];
     const injectedSelector = [
       `.${UI_CLASSNAME}`,
       `.${DEAL_INSIGHT_CLASSNAME}`,
@@ -5042,22 +5044,47 @@
     // 标签紧邻原生价格时，重复读取仍只接受站点自己的价格文本。
     if (clean.matches?.(injectedSelector)) return "";
     for (const injected of clean.querySelectorAll(injectedSelector)) injected.remove();
+    if (priceKind !== "all") {
+      const originalPrices = sourceNodes.flatMap((source, index) => {
+        const copy = copiedNodes[index];
+        if (!copy || (copy !== clean && clean.contains?.(copy) === false)) return [];
+        const classes = String(source.className || "");
+        const semanticOriginal = /^(?:DEL|S|STRIKE)$/i.test(source.tagName || "") ||
+          /(?:^|\s)(?:strike|strikethrough|(?:\w+[_-])?(?:original|regular|old|before)[_-]price|(?:\w+[_-])?price[_-](?:original|regular|old|before))(?:\s|$)/i.test(classes);
+        const inlineStrike = /text-decoration(?:-line)?\s*:[^;]*line-through/i.test(source.getAttribute?.("style") || "");
+        let styledStrike = false;
+        if (!semanticOriginal && !inlineStrike && source.isConnected && typeof getComputedStyle === "function") {
+          styledStrike = /line-through/.test(getComputedStyle(source).textDecorationLine || "");
+        }
+        return semanticOriginal || inlineStrike || styledStrike ? [copy] : [];
+      });
+      if (priceKind === "regular") return originalPrices.map((price) => price.textContent || "").join(" ");
+      if (originalPrices.includes(clean)) return "";
+      for (const original of originalPrices) original.remove();
+      // 结构明确的折后价优先，其余文本仅在剔除原价后作为兼容回退。
+      const currentSelector = ".work_price.discount, .work_price.current, .sale_price, .discount_price, .current_price, .price--current, .price--discount, .app-price";
+      const currentNodes = clean.matches?.(currentSelector) ? [clean] : [...clean.querySelectorAll(currentSelector)];
+      const current = currentNodes.find((price) => /\d\s*(?:円|JPY)/i.test(price.textContent || ""));
+      if (current) return current.textContent || "";
+    }
     return clean.textContent || "";
   }
 
   function cartCurrentPriceFromNode(node) {
-    const priceHost = firstElementBySelectors([
+    const firstHost = firstElementBySelectors([
       ".n_work_price_wrap",
+      ".work_price_wrap",
       ".work_price",
       "[class*='price']",
     ], node);
-    if (priceHost) {
-      const textPrice = lastYenPriceFromText(nativePriceText(priceHost));
+    const priceHosts = new Set([firstHost, ...(node.querySelectorAll?.(".n_work_price_wrap, .work_price_wrap, .work_price") || [])]);
+    for (const priceHost of priceHosts) {
+      const textPrice = lastYenPriceFromText(nativePriceText(priceHost, { priceKind: "current" }));
       if (Number.isFinite(textPrice) && textPrice >= 0) return textPrice;
     }
     for (const name of [
-      "data-price",
       "data-sale-price",
+      "data-price",
       "data-bulkbuy_price",
       "data-bulk-price",
     ]) {
@@ -5067,6 +5094,24 @@
       const parsed = dealNumber(raw, NaN);
       if (Number.isFinite(parsed) && parsed >= 0) return parsed;
     }
+    return null;
+  }
+
+  function cartRegularPriceFromNode(node) {
+    const firstHost = firstElementBySelectors([".n_work_price_wrap", ".work_price_wrap", ".work_price", "[class*='price']"], node);
+    const priceHosts = new Set([firstHost, ...(node.querySelectorAll?.(".n_work_price_wrap, .work_price_wrap, .work_price") || [])]);
+    for (const host of priceHosts) {
+      const regular = lastYenPriceFromText(nativePriceText(host, { priceKind: "regular" }));
+      if (Number.isFinite(regular) && regular >= 0) return regular;
+    }
+    // 原生价格可单独重绘，旧 data 属性只作后备，不覆盖新显示的划线原价。
+    for (const name of ["data-official_price", "data-official-price", "data-bulkbuy_origin_price", "data-origin-price", "data-original-price", "data-regular-price"]) {
+      const raw = node.getAttribute(name) || node.querySelector(`[${name}]`)?.getAttribute(name);
+      if (raw === null || raw === undefined || String(raw).trim() === "") continue;
+      const parsed = dealNumber(raw, NaN);
+      if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+    }
+    // 单一现价不足以断定没有折扣；交给官方元数据补足原价。
     return null;
   }
 
@@ -5103,7 +5148,7 @@
       if (!id) continue;
       if (seen.has(id)) continue;
       seen.add(id);
-      const priceText = nativePriceText(node.querySelector(".work_price, .n_work_price_wrap, [class*='price']"));
+      const priceText = nativePriceText(node.querySelector(".work_price, .n_work_price_wrap, [class*='price']"), { priceKind: "current" });
       const cnyPrice = lastCnyPriceFromText(priceText);
       const price = cartCurrentPriceFromNode(node);
       products.push({
@@ -5113,11 +5158,7 @@
         ) || id,
         price: Number.isFinite(price) ? price : 0,
         priceKnown: Number.isFinite(price),
-        officialPrice: dealNumber(
-          node.getAttribute("data-official_price") ||
-          node.getAttribute("data-bulkbuy_origin_price"),
-          price,
-        ),
+        officialPrice: cartRegularPriceFromNode(node) ?? price,
         cnyPrice: Number.isFinite(cnyPrice) ? cnyPrice : 0,
         bulkbuyKey: node.getAttribute("data-bulkbuy_key") || "",
       });
@@ -6140,10 +6181,10 @@
   function normalizeBrowseSortMode(mode) {
     return [
       BROWSE_SORT_MODE_NATIVE,
-      BUY_LATER_SORT_MODE_REACH,
+      BUY_LATER_SORT_MODE_DISCOUNT,
       BUY_LATER_SORT_MODE_PRICE,
       BUY_LATER_SORT_MODE_PLATFORM_EXPIRY,
-    ].includes(mode) ? mode : BUY_LATER_SORT_MODE_REACH;
+    ].includes(mode) ? mode : BUY_LATER_SORT_MODE_DISCOUNT;
   }
 
   function lowestFirstContext() {
@@ -6236,7 +6277,7 @@
     });
     const text = document.createElement("span");
     text.textContent = "优先显示史低作品";
-    label.title = "平台现价达到或低于该语言版本史低的作品优先，组内使用所选排序";
+    label.title = "官网现价达到同语言史低的作品优先；无历史或折扣记录的最后，组内使用所选排序";
     label.append(input, text);
     return label;
   }
@@ -6257,7 +6298,7 @@
       const value = localStorage.getItem(BROWSE_SORT_MODE_STORAGE_KEY);
       return normalizeBrowseSortMode(value);
     } catch {
-      return BUY_LATER_SORT_MODE_REACH;
+      return BUY_LATER_SORT_MODE_DISCOUNT;
     }
   }
 
@@ -6449,6 +6490,7 @@
 
   async function applyBrowseSortAndFilter() {
     if (isCartPage(location.href) || isProductPage(location.href)) return;
+    const revision = applyBrowseSortAndFilter.revision = (applyBrowseSortAndFilter.revision || 0) + 1;
     const cards = collectBrowseCards();
     if (!cards.length) return;
     stampBrowseOriginalOrder(cards);
@@ -6469,7 +6511,7 @@
         console.warn(`[${APP_NAME}] price records bulk read failed:`, error);
       }
     }
-    if (accountReadStopRequested) return;
+    if (accountReadStopRequested || revision !== applyBrowseSortAndFilter.revision) return;
     const grouped = new Map();
     for (const { id, node } of cards) {
       const insight = dealInsightById.get(String(id).toUpperCase());
@@ -6483,17 +6525,15 @@
           ? priceRecords.get(String(id).toUpperCase()) || null
           : null);
       const order = dealNumber(node.dataset.dltrackerBrowseOrder, 0);
-      const reachRank = dealNumber(insight?.bestReach?.totalRate, -1);
+      const product = officialSortProduct(node, insight?.product);
       const entry = {
         node,
         order,
-        isNewLowest: isRecordNewLowest(record, insight?.product?.price, insight?.product),
-        historyRank: historySortRank(record, insight?.product?.price, insight?.product),
-        reachRank,
-        hypotheticalPrice: reachRank >= 0
-          ? calculateHypotheticalPrice(insight?.product, insight?.bestReach)
-          : Number.POSITIVE_INFINITY,
-        platformDiscountExpiry: platformDiscountExpiryMillis(insight?.product),
+        isNewLowest: isRecordNewLowest(record, product.price, product),
+        historyRank: historySortRank(record, product.price, product),
+        platformDiscountRate: currentPlatformDiscountRate(product),
+        currentPrice: product.priceKnown ? product.price : Number.POSITIVE_INFINITY,
+        platformDiscountExpiry: platformDiscountExpiryMillis(product),
       };
       if (!grouped.has(parent)) grouped.set(parent, []);
       grouped.get(parent).push(entry);
@@ -6845,8 +6885,8 @@
       sort.className = "dltracker-browse-sort";
       sort.innerHTML = `
         <option value="${BROWSE_SORT_MODE_NATIVE}">保持 DLsite 当前顺序</option>
-        <option value="${BUY_LATER_SORT_MODE_REACH}">最高可达到折扣</option>
-        <option value="${BUY_LATER_SORT_MODE_PRICE}">理论低价优先</option>
+        <option value="${BUY_LATER_SORT_MODE_DISCOUNT}">当前平台折扣</option>
+        <option value="${BUY_LATER_SORT_MODE_PRICE}">当前价格由低到高</option>
         <option value="${BUY_LATER_SORT_MODE_PLATFORM_EXPIRY}">平台折扣失效时间</option>
       `;
       sort.value = getBrowseSortMode();
@@ -13983,7 +14023,7 @@
         continue;
       }
       const domPrice = cartItem ? cartCurrentPriceFromNode(node)
-        : lastYenPriceFromText(nativePriceText(priceHost));
+        : lastYenPriceFromText(nativePriceText(priceHost, { priceKind: "current" }));
       const priceKnown = Number.isFinite(domPrice);
       let product = metadata.get(id) || {
         id,
@@ -14356,7 +14396,7 @@
       item.querySelector('[class*="price"]'),
     ].filter(Boolean);
     for (const candidate of candidates) {
-      const price = lastYenPriceFromText(nativePriceText(candidate));
+      const price = lastYenPriceFromText(nativePriceText(candidate, { priceKind: "current" }));
       if (Number.isFinite(price)) return price;
     }
     return 0;
@@ -15467,26 +15507,23 @@
     try {
       const raw = localStorage.getItem(BUY_LATER_SORT_MODE_STORAGE_KEY);
       if ([
-        BUY_LATER_SORT_MODE_REACH,
+        BUY_LATER_SORT_MODE_DISCOUNT,
         BUY_LATER_SORT_MODE_PRICE,
         BUY_LATER_SORT_MODE_PLATFORM_EXPIRY,
       ].includes(raw)) return raw;
-      // 旧版史低/折扣模式统一迁移到最高可达折扣。
-      if (raw === "discount" || raw === BUY_LATER_SORT_MODE_LOWEST) {
-        return BUY_LATER_SORT_MODE_REACH;
-      }
-      return BUY_LATER_SORT_MODE_REACH;
+      // 旧版 reach（含券/凑单）与 lowest 模式统一改用官网当前折扣。
+      return BUY_LATER_SORT_MODE_DISCOUNT;
     } catch {
-      return BUY_LATER_SORT_MODE_REACH;
+      return BUY_LATER_SORT_MODE_DISCOUNT;
     }
   }
 
   function setBuyLaterSortMode(mode) {
     const normalized = [
-      BUY_LATER_SORT_MODE_REACH,
+      BUY_LATER_SORT_MODE_DISCOUNT,
       BUY_LATER_SORT_MODE_PRICE,
       BUY_LATER_SORT_MODE_PLATFORM_EXPIRY,
-    ].includes(mode) ? mode : BUY_LATER_SORT_MODE_REACH;
+    ].includes(mode) ? mode : BUY_LATER_SORT_MODE_DISCOUNT;
     try {
       localStorage.setItem(BUY_LATER_SORT_MODE_STORAGE_KEY, normalized);
     } catch {
@@ -15567,8 +15604,8 @@
       const modeSelect = document.createElement("select");
       modeSelect.className = "dltracker-buy-later-mode-select";
       modeSelect.innerHTML = `
-        <option value="${BUY_LATER_SORT_MODE_REACH}">最高可达到折扣</option>
-        <option value="${BUY_LATER_SORT_MODE_PRICE}">理论低价优先</option>
+        <option value="${BUY_LATER_SORT_MODE_DISCOUNT}">当前平台折扣</option>
+        <option value="${BUY_LATER_SORT_MODE_PRICE}">当前价格由低到高</option>
         <option value="${BUY_LATER_SORT_MODE_PLATFORM_EXPIRY}">平台折扣失效时间</option>
       `;
 
@@ -15788,6 +15825,30 @@
     );
   }
 
+  function officialSortProduct(node, metadata = null) {
+    // 排序只接受官网当前页面与官网作品接口的数据。DLwatcher 的旧现价、
+    // 历史原价及优惠券/多件活动报价均不能作为当前平台折扣的依据。
+    const domPrice = cartCurrentPriceFromNode(node);
+    const apiPrice = metadata?.priceKnown === false ? undefined : safeNumber(metadata?.price);
+    const price = Number.isFinite(domPrice) && domPrice >= 0 ? domPrice : apiPrice;
+    const priceKnown = Number.isFinite(price) && price >= 0;
+    const domRegular = cartRegularPriceFromNode(node);
+    const regular = Number.isFinite(domRegular) ? domRegular : safeNumber(metadata?.officialPrice);
+    return {
+      ...metadata,
+      price,
+      priceKnown,
+      officialPrice: Number.isFinite(regular) && regular >= price ? regular : undefined,
+    };
+  }
+
+  function currentPlatformDiscountRate(product) {
+    if (product?.priceKnown === false || !Number.isFinite(product?.price) || product.price < 0 ||
+      !Number.isFinite(product?.officialPrice) || product.officialPrice < product.price) return -1;
+    if (product.officialPrice === 0) return 0;
+    return Math.max(0, Math.min(100, (1 - product.price / product.officialPrice) * 100));
+  }
+
   function historySortRank(record, currentPrice, product = null) {
     if (!isSameLanguageHistoryRecord(record, product) ||
       !Number.isFinite(safeNumber(record?.lowestPrice)) || !hasEffectiveDiscount(record)) return 2;
@@ -15811,6 +15872,7 @@
 
   async function sortBuyLaterItems() {
     if (!isCartPage(location.href)) return;
+    const revision = sortBuyLaterItems.revision = (sortBuyLaterItems.revision || 0) + 1;
 
     stampBuyLaterOriginalOrder();
     const ownerItems = getBuyLaterOwnerItems();
@@ -15834,7 +15896,7 @@
       console.warn(`[${APP_NAME}] price records bulk read failed:`, error);
     }
 
-    if (accountReadStopRequested) return;
+    if (accountReadStopRequested || revision !== sortBuyLaterItems.revision) return;
     const grouped = new Map();
     for (const owner of ownerItems) {
       const parent = owner.parentElement;
@@ -15847,21 +15909,18 @@
       const insight = rjCode
         ? dealInsightById.get(String(rjCode).toUpperCase())
         : null;
-      const isNewLowest = isRecordNewLowest(record, insight?.product?.price, insight?.product);
-      const reachRank = dealNumber(insight?.bestReach?.totalRate, -1);
-      const hypotheticalPrice = reachRank >= 0
-        ? calculateHypotheticalPrice(insight?.product, insight?.bestReach)
-        : Number.POSITIVE_INFINITY;
-      const platformDiscountExpiry = platformDiscountExpiryMillis(insight?.product);
+      const product = officialSortProduct(owner, insight?.product);
+      const isNewLowest = isRecordNewLowest(record, product.price, product);
+      const platformDiscountExpiry = platformDiscountExpiryMillis(product);
       const originalOrder = Number(owner.dataset.dltrackerBuyLaterOrder);
 
       if (!grouped.has(parent)) grouped.set(parent, []);
       grouped.get(parent).push({
         node: owner,
         isNewLowest,
-        historyRank: historySortRank(record, insight?.product?.price, insight?.product),
-        reachRank,
-        hypotheticalPrice,
+        historyRank: historySortRank(record, product.price, product),
+        platformDiscountRate: currentPlatformDiscountRate(product),
+        currentPrice: product.priceKnown ? product.price : Number.POSITIVE_INFINITY,
         platformDiscountExpiry,
         order: Number.isFinite(originalOrder)
           ? originalOrder
@@ -15872,8 +15931,11 @@
     for (const [parent, entries] of grouped.entries()) {
       entries.sort((a, b) => compareDealSortEntries(a, b, sortMode, lowestFirst));
 
-      for (const entry of entries) {
-        parent.appendChild(entry.node);
+      const sortedNodes = entries.map((entry) => entry.node);
+      const memberNodes = new Set(sortedNodes);
+      const currentNodes = [...parent.children].filter((node) => memberNodes.has(node));
+      if (sortedNodes.some((node, index) => currentNodes[index] !== node)) {
+        sortedNodes.forEach((node) => parent.appendChild(node));
       }
     }
   }
@@ -15888,7 +15950,7 @@
     ].filter(Boolean);
 
     for (const target of candidates) {
-      const cleaned = nativePriceText(target);
+      const cleaned = nativePriceText(target, { priceKind: "current" });
       // 仅采集日元价格；RMB 等本地化货币不写入 currentPrice，避免与日元史低混比
       if (/rmb|usd|eur/i.test(cleaned)) continue;
       const price = lastYenPriceFromText(cleaned);

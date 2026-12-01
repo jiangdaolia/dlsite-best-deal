@@ -129,7 +129,7 @@ test("浏览排序在本地存储写入失败时仍保留当页选择", () => {
   };
   vm.runInNewContext(
     `const BROWSE_SORT_MODE_NATIVE = "native";
-    const BUY_LATER_SORT_MODE_REACH = "reach";
+    const BUY_LATER_SORT_MODE_DISCOUNT = "discount";
     const BUY_LATER_SORT_MODE_PRICE = "price";
     const BUY_LATER_SORT_MODE_PLATFORM_EXPIRY = "platform-expiry";
     const BROWSE_SORT_MODE_STORAGE_KEY = "browse-sort";
@@ -143,7 +143,7 @@ test("浏览排序在本地存储写入失败时仍保留当页选择", () => {
     sandbox,
   );
 
-  assert.equal(sandbox.getMode(), "reach");
+  assert.equal(sandbox.getMode(), "discount");
   sandbox.setMode("price");
   assert.equal(sandbox.getMode(), "price");
 });
@@ -167,8 +167,10 @@ test("浏览列表与稍后再买提供平台折扣失效时间排序", () => {
   const laterSort = functionSource("sortBuyLaterItems");
   assert.match(browseSource, /平台折扣失效时间/);
   assert.match(laterControls, /平台折扣失效时间/);
-  assert.match(browseSort, /platformDiscountExpiry: platformDiscountExpiryMillis\(insight\?\.product\)/);
-  assert.match(laterSort, /platformDiscountExpiry = platformDiscountExpiryMillis\(insight\?\.product\)/);
+  assert.match(browseSort, /const product = officialSortProduct\(node, insight\?\.product\)/);
+  assert.match(laterSort, /const product = officialSortProduct\(owner, insight\?\.product\)/);
+  assert.match(browseSort, /platformDiscountExpiry: platformDiscountExpiryMillis\(product\)/);
+  assert.match(laterSort, /platformDiscountExpiry = platformDiscountExpiryMillis\(product\)/);
 });
 
 test("浏览控制区可以持久隐藏已购买作品并与凑单筛选合并", () => {

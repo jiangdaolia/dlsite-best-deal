@@ -65,13 +65,13 @@ test("史低优先以平台价判断，与排序方式正交且关闭可恢复�
   assert.equal(atLow({}, 500), false);
   assert.equal(atLow({ lowestPrice: 500 }, 0, { priceKnown: false }), false);
   const entries = [
-    { id: "A", order: 0, isNewLowest: false, hypotheticalPrice: 1, reachRank: 99, platformDiscountExpiry: 1 },
-    { id: "B", order: 1, isNewLowest: true, hypotheticalPrice: 300, reachRank: 30, platformDiscountExpiry: 30 },
-    { id: "C", order: 2, isNewLowest: true, hypotheticalPrice: 200, reachRank: 40, platformDiscountExpiry: 20 },
-    { id: "D", order: 3, isNewLowest: false, hypotheticalPrice: Infinity, reachRank: -1, platformDiscountExpiry: Infinity },
+    { id: "A", order: 0, isNewLowest: false, currentPrice: 1, platformDiscountRate: 99, platformDiscountExpiry: 1 },
+    { id: "B", order: 1, isNewLowest: true, currentPrice: 300, platformDiscountRate: 30, platformDiscountExpiry: 30 },
+    { id: "C", order: 2, isNewLowest: true, currentPrice: 200, platformDiscountRate: 40, platformDiscountExpiry: 20 },
+    { id: "D", order: 3, isNewLowest: false, currentPrice: Infinity, platformDiscountRate: -1, platformDiscountExpiry: Infinity },
   ];
   const sorted = (mode, priority) => entries.toSorted((a, b) => compare(a, b, mode, priority)).map(x => x.id);
-  for (const mode of ["price", "reach", "platform-expiry"]) {
+  for (const mode of ["price", "discount", "platform-expiry"]) {
     assert.deepEqual(sorted(mode, true), ["C", "B", "A", "D"]);
     assert.deepEqual(sorted(mode, false), ["A", "C", "B", "D"]);
   }

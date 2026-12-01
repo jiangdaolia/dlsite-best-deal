@@ -150,6 +150,7 @@ test("真实快照沿用实际译者 SKU，助手筛选不丢选品，原站移�
     isValidProductCode: (id) => /^[RBV]J\d{6,}$/.test(id || ""),
     cartProductArea: (node) => node.area,
     cartCurrentPriceFromNode: () => 600,
+    cartRegularPriceFromNode: () => null,
     lastCnyPriceFromText: () => NaN,
     dealPlainText: (value) => String(value || ""),
     dealNumber: (value, fallback = 0) => value == null ? fallback : Number(value),

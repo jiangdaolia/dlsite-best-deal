@@ -24,6 +24,7 @@ class Element {
     this.dataset = {};
     this.listeners = new Map();
     this.ownText = "";
+    this.attributes = new Map();
     this.classList = {
       contains: value => this.className.split(/\s+/).includes(value),
       remove: value => { this.className = this.className.split(/\s+/).filter(x => x !== value).join(" "); },
@@ -61,16 +62,20 @@ class Element {
   cloneNode(deep) {
     const copy = new Element(this.tagName, this.className);
     copy.ownText = this.ownText;
+    copy.attributes = new Map(this.attributes);
     if (deep) for (const child of this.children) copy.appendChild(child.cloneNode(true));
     return copy;
   }
+  getAttribute(name) { return this.attributes.get(name) ?? null; }
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  contains(node) { return node === this || this.children.some(child => child.contains(node)); }
   matches(selector) {
     return selector.split(",").some(part => {
       const classPattern = part.trim().match(/^\[class(\^|\*)='([^']+)'\]$/);
       if (classPattern) return classPattern[1] === "^"
         ? this.className.startsWith(classPattern[2]) : this.className.includes(classPattern[2]);
       const simple = part.trim().split(/\s+/).at(-1);
-      if (simple.startsWith(".")) return this.classList.contains(simple.slice(1));
+      if (simple.startsWith(".")) return simple.slice(1).split(".").every(name => this.classList.contains(name));
       return simple.toUpperCase() === this.tagName;
     });
   }
@@ -86,6 +91,70 @@ class Element {
   addEventListener(type, action) { this.listeners.set(type, action); }
   fire(type) { this.listeners.get(type)?.({ preventDefault() {}, stopPropagation() {} }); }
 }
+
+test("官网现价在前原价在后仍读折后价，原价独立解析且排除注入价签", () => {
+  const item = new Element("li");
+  const wrap = new Element("div", "n_work_price_wrap");
+  const current = new Element("span", "work_price discount");
+  current.textContent = "924 JPY";
+  const original = new Element("del");
+  original.textContent = "1,540 JPY";
+  const off = new Element("span");
+  off.textContent = "40%OFF";
+  const injected = new Element("div", "dltracker-cart-price-host");
+  const injectedOriginal = new Element("del");
+  injectedOriginal.textContent = "9,999円";
+  injected.textContent = "当前 777円 史低 123円";
+  injected.append(injectedOriginal);
+  wrap.append(current, original, off, injected);
+  item.append(wrap);
+  const api = load([
+    "firstElementBySelectors", "nativePriceText", "lastYenPriceFromText", "cartCurrentPriceFromNode", "cartRegularPriceFromNode",
+  ], { UI_CLASSNAME: "dltracker", DEAL_INSIGHT_CLASSNAME: "insight" });
+  assert.equal(api.cartCurrentPriceFromNode(item), 924);
+  assert.equal(api.cartRegularPriceFromNode(item), 1540);
+  item.setAttribute("data-official_price", "1980");
+  assert.equal(api.cartRegularPriceFromNode(item), 1540, "旧data属性不覆盖新划线原价");
+  item.attributes.delete("data-official_price");
+  wrap.prepend(original);
+  assert.equal(api.cartCurrentPriceFromNode(item), 924);
+  assert.equal(api.cartRegularPriceFromNode(item), 1540);
+  original.remove();
+  assert.equal(api.cartRegularPriceFromNode(item), null, "单一现价不能推断0OFF");
+  current.textContent = "2,420 JPY";
+  assert.equal(api.cartCurrentPriceFromNode(item), 2420);
+  current.textContent = "0円";
+  assert.equal(api.cartCurrentPriceFromNode(item), 0);
+  current.textContent = "RMB 39.60";
+  assert.equal(api.cartCurrentPriceFromNode(item), null, "只剩人民币时不能拿注入价签当日元");
+  item.setAttribute("data-sale-price", "924");
+  item.setAttribute("data-price", "1540");
+  item.setAttribute("data-official_price", "1540");
+  assert.equal(api.cartCurrentPriceFromNode(item), 924);
+  assert.equal(api.cartRegularPriceFromNode(item), 1540);
+});
+
+test("官网多价格节点和样式删除线原价不会覆盖现价", () => {
+  const item = new Element("li");
+  const original = new Element("span", "work_price site-prior");
+  original.textContent = "1,540 JPY";
+  original.isConnected = true;
+  const current = new Element("span", "work_price");
+  current.textContent = "924 JPY";
+  item.append(original, current);
+  const api = load([
+    "firstElementBySelectors", "nativePriceText", "lastYenPriceFromText", "cartCurrentPriceFromNode", "cartRegularPriceFromNode",
+  ], {
+    UI_CLASSNAME: "dltracker", DEAL_INSIGHT_CLASSNAME: "insight",
+    getComputedStyle: node => ({ textDecorationLine: node === original ? "line-through" : "none" }),
+  });
+  assert.equal(api.cartCurrentPriceFromNode(item), 924);
+  assert.equal(api.cartRegularPriceFromNode(item), 1540);
+  original.isConnected = false;
+  original.setAttribute("style", "color:#888; text-decoration: line-through;");
+  assert.equal(api.cartCurrentPriceFromNode(item), 924);
+  assert.equal(api.cartRegularPriceFromNode(item), 1540);
+});
 
 test("详情价格独立标记，读取与重绘保留原生宿主和语言按钮顺序", () => {
   const location = { href: "detail" };
@@ -198,15 +267,15 @@ test("史低优先严格分为真实史低、曾经打折、无历史或从未�
     "historySortRank", "isRecordNewLowest", "compareDealSortEntries",
   ]);
   const entries = [
-    { id: "no-record", record: {}, current: 10, order: 0, reachRank: 99 },
-    { id: "never-discounted", record: { lowestPrice: 100, regularPrice: 100, discountRate: 0 }, current: 100, order: 1, reachRank: 95 },
-    { id: "discounted-before", record: { lowestPrice: 100, regularPrice: 200 }, current: 180, order: 2, reachRank: 90 },
-    { id: "at-low", record: { lowestPrice: 100, regularPrice: 200 }, current: 100, order: 3, reachRank: 20 },
-    { id: "new-low", record: { lowestPrice: 100, regularPrice: 200 }, current: 90, order: 4, reachRank: 30 },
-    { id: "history-with-unknown-current", record: { lowestPrice: 100, regularPrice: 200 }, order: 5, reachRank: 70 },
+    { id: "no-record", record: {}, current: 10, order: 0, platformDiscountRate: 99 },
+    { id: "never-discounted", record: { lowestPrice: 100, regularPrice: 100, discountRate: 0 }, current: 100, order: 1, platformDiscountRate: 95 },
+    { id: "discounted-before", record: { lowestPrice: 100, regularPrice: 200 }, current: 180, order: 2, platformDiscountRate: 90 },
+    { id: "at-low", record: { lowestPrice: 100, regularPrice: 200 }, current: 100, order: 3, platformDiscountRate: 20 },
+    { id: "new-low", record: { lowestPrice: 100, regularPrice: 200 }, current: 90, order: 4, platformDiscountRate: 30 },
+    { id: "history-with-unknown-current", record: { lowestPrice: 100, regularPrice: 200 }, order: 5, platformDiscountRate: 70 },
   ].map(entry => ({ ...entry, historyRank: rank(entry.record, entry.current) }));
   assert.deepEqual(entries.map(x => x.historyRank), [2, 2, 1, 0, 0, 1]);
-  assert.deepEqual(entries.toSorted((a, b) => compare(a, b, "reach", true)).map(x => x.id), [
+  assert.deepEqual(entries.toSorted((a, b) => compare(a, b, "discount", true)).map(x => x.id), [
     "new-low", "at-low", "discounted-before", "history-with-unknown-current", "no-record", "never-discounted",
   ]);
   assert.deepEqual(entries.toSorted((a, b) => compare(a, b, "native", false)).map(x => x.id), entries.map(x => x.id));
