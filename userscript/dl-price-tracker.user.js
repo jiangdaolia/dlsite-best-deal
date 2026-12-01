@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DLsite 最优买法 + 史低
 // @namespace    https://github.com/jiangdaolia/dlsite-best-deal
-// @version      0.7.1
+// @version      0.7.2
 // @description  在 DLsite 页面显示平台现价与史低、比较语言版本，并按官方优惠券提供分单建议
 // @author       Syoius & Cassandra-fox; coupon insights maintained by jiangdaolia
 // @license      MIT
@@ -31,7 +31,7 @@
   // derived from Cassandra-fox/dlTracker. See README and LICENSE for details.
 
   const APP_NAME = "DL Price Tracker";
-  const APP_VERSION = "0.7.1";
+  const APP_VERSION = "0.7.2";
   const saleHistoryRequests = new Map();
   const SALE_HISTORY_NOT_FOUND_TTL_MS = 10 * 60 * 1000;
 
@@ -116,6 +116,10 @@
   const MAX_PRODUCT_METADATA_BATCH = 100;
   const MAX_PRODUCT_METADATA_ENTRIES = 2000;
   const RELEASE_NOTES = {
+    "0.7.2": [
+      "修复官网重绘价格后价签丢失或分单建议未及时失效的问题",
+      "历史来源切换时隔离旧最低价，避免原作历史混入其他语言；最低价与当时原价和折扣成对保留",
+    ],
     "0.7.1": [
       "恢复当前价、史低 OFF 和趋势按钮的紧凑布局，可用优惠券表由独立开关控制",
       "史低优先将没有历史或折扣记录的作品排在最后，不再把原价误判为当前史低",
@@ -13986,12 +13990,7 @@
     // 价格、声优和活动信息可能需要数秒才处理完，先把排序/筛选入口放到主列表。
     injectBrowseControls(false);
     const metadata = await ensureProductMetadataBatches(cards.map((entry) => entry.id));
-    const enrichedCartProducts = cartProducts.map((item) => ({
-      ...item,
-      ...(metadata.get(item.id) || {}),
-      id: item.id,
-      price: item.price || metadata.get(item.id)?.price || 0,
-    }));
+    const enrichedCartProducts = cartProducts.map((item) => enrichCartSnapshotItem(item, metadata));
     const preparedCards = [];
     for (const { id, node, cartItem } of cards) {
       const priceHost = findBrowsePriceHost(node);
@@ -13999,9 +13998,10 @@
         markDealProcessed(node, id);
         continue;
       }
-      const domPrice = lastYenPriceFromText(nativePriceText(priceHost));
+      const domPrice = cartItem ? cartCurrentPriceFromNode(node)
+        : lastYenPriceFromText(nativePriceText(priceHost));
       const priceKnown = Number.isFinite(domPrice);
-      const product = metadata.get(id) || {
+      let product = metadata.get(id) || {
         id,
         title: node.querySelector('a[href*="product_id/"]')?.textContent?.trim() || id,
         price: priceKnown ? domPrice : 0,
@@ -14016,6 +14016,11 @@
         bulkbuyKey: "",
         alternateIds: [],
       };
+      // 购物车会原位更新金额，元数据缓存可能仍是旧价。已确认的原生
+      // 日元价用于本行和整车分析；人民币换算仍保留同次接口价格对。
+      if (cartItem && priceKnown) {
+        product = enrichCartSnapshotItem({ ...product, price: domPrice, priceKnown: true }, metadata);
+      }
       const partial = !metadata.has(id);
       const partialReasons = partial ? ["metadata"] : [];
       const usableCoupons = partial
@@ -16041,21 +16046,41 @@
     return storeGetAllKeys(STORE_FAVORITES);
   }
 
+  function priceRecordSourceCode(record) {
+    return String(record?.sourceRjCode || record?.rjCode || "").toUpperCase();
+  }
+
   async function upsertPriceRecord(input) {
     const existing = await getPriceRecord(input.rjCode);
     const now = nowIso();
 
     let merged;
     if (existing) {
+      const sameSource = priceRecordSourceCode(existing) ===
+        priceRecordSourceCode({ ...existing, ...input });
+      const previous = sameSource ? existing : null;
       const safeLowest =
         Number.isFinite(input.lowestPrice)
           ? input.lowestPrice
-          : existing.lowestPrice;
+          : previous?.lowestPrice;
+      const keepPreviousLowest = Number.isFinite(previous?.lowestPrice) &&
+        (!Number.isFinite(input.lowestPrice) || previous.lowestPrice < input.lowestPrice);
       merged = {
         ...existing,
+        // 切换历史来源时不能把旧来源的任何价格或打折记录留给新来源。
+        ...(!sameSource ? {
+          dlwatcherCurrentPrice: undefined,
+          regularPrice: undefined,
+          discountRate: undefined,
+          saleHistory: undefined,
+          dlwatcherUrl: undefined,
+        } : {}),
         ...input,
-        lowestPrice: Number.isFinite(existing.lowestPrice) && Number.isFinite(safeLowest)
-          ? Math.min(existing.lowestPrice, safeLowest) : safeLowest,
+        lowestPrice: keepPreviousLowest ? previous.lowestPrice : safeLowest,
+        ...(keepPreviousLowest ? {
+          regularPrice: previous.regularPrice,
+          discountRate: previous.discountRate,
+        } : {}),
         updatedAt: now,
       };
     } else {
@@ -16289,7 +16314,7 @@
 
     for (const code of queryCodes) {
       const cached = await getReusablePriceRecord(code);
-      if (cached && hasDlwatcherCreatorData(cached)) {
+      if (cached && priceRecordSourceCode(cached) === code && hasDlwatcherCreatorData(cached)) {
         fetched = {
           rjCode: code,
           title: cached.title,
@@ -16316,7 +16341,7 @@
       const resolved = await resolveFallbackRjCode();
       if (isValidRjCode(resolved) && !queryCodes.includes(resolved)) {
         const cached = await getReusablePriceRecord(resolved);
-        if (cached && hasDlwatcherCreatorData(cached)) {
+        if (cached && priceRecordSourceCode(cached) === String(resolved).toUpperCase() && hasDlwatcherCreatorData(cached)) {
           fetched = {
             rjCode: resolved,
             title: cached.title,
@@ -16354,6 +16379,10 @@
     }
 
     const favoriteSet = new Set(await listFavoriteCodes());
+    const previous = priceRecordSourceCode(existing) === String(resolvedRjCode).toUpperCase()
+      ? existing : null;
+    const keepPreviousLowest = Number.isFinite(previous?.lowestPrice) &&
+      previous.lowestPrice < fetched.lowestPrice;
     const record = {
       rjCode,
       title:
@@ -16362,15 +16391,13 @@
           : fetched.title || title || rjCode,
       currentPrice,
       dlwatcherCurrentPrice:
-        fetched.dlwatcherCurrentPrice ?? existing?.dlwatcherCurrentPrice,
-      lowestPrice: Number.isFinite(existing?.lowestPrice)
-        ? Math.min(existing.lowestPrice, fetched.lowestPrice)
-        : fetched.lowestPrice,
+        fetched.dlwatcherCurrentPrice ?? previous?.dlwatcherCurrentPrice,
+      lowestPrice: keepPreviousLowest ? previous.lowestPrice : fetched.lowestPrice,
       sourceRjCode: resolvedRjCode,
-      regularPrice: fetched.regularPrice,
-      discountRate: fetched.discountRate,
+      regularPrice: keepPreviousLowest ? previous.regularPrice : fetched.regularPrice,
+      discountRate: keepPreviousLowest ? previous.discountRate : fetched.discountRate,
       voiceActors: fetched.voiceActors ?? existing?.voiceActors ?? [],
-      saleHistory: fetched.saleHistory || existing?.saleHistory,
+      saleHistory: fetched.saleHistory || previous?.saleHistory,
       lastChecked: nowIso(),
       dlwatcherUrl: fetched.dlwatcherUrl,
       isFavorite: Boolean(existing?.isFavorite || favoriteSet.has(rjCode)),
@@ -16799,7 +16826,8 @@
       const renderHost = ensureCartRenderHost(item);
       if (!renderHost) continue;
       const existedCard = renderHost.querySelector(`.${UI_CLASSNAME}`);
-      if (existedCard && !existedCard.querySelector(".dltracker-error")) {
+      const priceCard = item.querySelector(".dltracker-cart-price-host .dltracker-compact-prices");
+      if (existedCard && !existedCard.querySelector(".dltracker-error") && priceCard) {
         continue;
       }
 
@@ -16901,6 +16929,7 @@
         (item) =>
           isRenderableCartItem(item) &&
           (!item.querySelector(`.${UI_CLASSNAME}`) ||
+            !item.querySelector(".dltracker-cart-price-host .dltracker-compact-prices") ||
             needsDealProcessing(item)),
       )
     ) {
@@ -19924,7 +19953,6 @@ a.dltracker-cart-deal-frame:focus-visible {
   }
 
   function mutationIsInsideTrackerUi(mutation) {
-    if (mutationIsInsideReachDialog(mutation)) return true;
     const trackerSelector = "[class^='dltracker-'], [class*=' dltracker-']";
     const target = mutation?.target;
     const element = target instanceof Element
@@ -19934,8 +19962,11 @@ a.dltracker-cart-deal-frame:focus-visible {
       return true;
     }
     if (mutation?.type !== "childList") return false;
+    // 原站 textContent 重绘会同时移除价签和替换金额文本；不能只看
+    // 被移除的助手元素，否则原生价格变化和丢失价签都不会被处理。
     const changedNodes = [...(mutation.addedNodes || []), ...(mutation.removedNodes || [])]
-      .filter((node) => node.nodeType === Node.ELEMENT_NODE);
+      .filter((node) => node.nodeType === Node.ELEMENT_NODE ||
+        node.nodeType === Node.TEXT_NODE && String(node.textContent || "").trim());
     return changedNodes.length > 0 && changedNodes.every((node) =>
       node.matches?.(trackerSelector) || node.closest?.(trackerSelector));
   }

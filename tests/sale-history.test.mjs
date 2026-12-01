@@ -32,7 +32,7 @@ function sandbox(extra = {}) {
     ...extra,
   };
   vm.runInNewContext(`const saleHistoryRequests = new Map();
-    ${["parseTranslationInfo", "saleHistoryDate", "saleHistoryTargetFromProduct", "resolveSaleHistoryTarget", "extractSaleHistory", "summarizeSaleHistory", "getSaleHistory", "upsertPriceRecord"]
+    ${["parseTranslationInfo", "saleHistoryDate", "saleHistoryTargetFromProduct", "resolveSaleHistoryTarget", "extractSaleHistory", "summarizeSaleHistory", "getSaleHistory", "priceRecordSourceCode", "upsertPriceRecord"]
       .map(functionSource).join("\n")}
     globalThis.api = { extractSaleHistory, summarizeSaleHistory, getSaleHistory, upsertPriceRecord,
       saleHistoryTargetFromProduct, resolveSaleHistoryTarget };`, box);

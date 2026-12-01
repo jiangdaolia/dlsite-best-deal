@@ -2,7 +2,7 @@
 
 这是 [jiangdaolia/dlsite-best-deal](https://github.com/jiangdaolia/dlsite-best-deal) 的改进 fork，保留 [syoius/dlTracker4TamperMonkey](https://github.com/syoius/dlTracker4TamperMonkey) 和 [Cassandra-fox/dlTracker](https://github.com/Cassandra-fox/dlTracker) 的署名与 MIT 许可证。历史价格来源为 [DLwatcher](https://dlwatcher.com/)。
 
-## v0.7.1 开发版
+## v0.7.2 开发版
 
 本次变更尚未发布 Release。测试安装请使用当前分支的 [主脚本](userscript/dl-price-tracker.user.js)（Raw / 下载后交给 Tampermonkey、Violentmonkey 或兼容用户脚本的浏览器安装）。
 
