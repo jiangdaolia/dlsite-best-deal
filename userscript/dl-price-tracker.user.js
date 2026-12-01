@@ -9267,7 +9267,9 @@
     });
   }
 
-  function createCompactPriceTags(record, insight = null, { loading = false, context = "compact" } = {}) {
+  function createCompactPriceTags(record, insight = null, {
+    loading = false, context = "compact", comparisonProduct = insight?.product,
+  } = {}) {
     const card = document.createElement("div");
     card.className = `${UI_CLASSNAME} dltracker-compact-prices${context === "detail" ? " dltracker-detail-prices" : ""}`;
     const id = String(record?.rjCode || insight?.product?.id || "").toUpperCase();
@@ -9278,6 +9280,8 @@
     const sameLanguage = isSameLanguageHistoryRecord(record, product);
     const lowest = sameLanguage ? safeNumber(record?.lowestPrice) : undefined;
     const discounted = Number.isFinite(lowest) && hasEffectiveDiscount(record);
+    // 标签保留原有显示来源；颜色只以官网现价判断，沿用原版橙色史低框。
+    const atLowest = isRecordNewLowest(record, comparisonProduct?.price, comparisonProduct);
     if (Number.isFinite(current)) {
       const chip = document.createElement("span");
       chip.className = "dltracker-chip dltracker-chip-current";
@@ -9287,7 +9291,7 @@
     const history = document.createElement("button");
     history.type = "button";
     history.className = `dltracker-chip dltracker-history-chip ${discounted
-      ? "dltracker-chip-normal" : "dltracker-chip-current"}`;
+      ? atLowest ? "dltracker-chip-hot" : "dltracker-chip-normal" : "dltracker-chip-current"}`;
     const label = document.createElement("span");
     label.className = "dltracker-chip-text";
     label.textContent = discounted ? `史低 ${toYen(lowest)}`
@@ -9304,7 +9308,7 @@
       }
     }
     history.disabled = loading || !id;
-    history.title = "查看打折记录";
+    history.title = atLowest ? "官网现价已达史低 · 查看打折记录" : "查看打折记录";
     history.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -9328,7 +9332,9 @@
     if (!host) return;
     const previousLayout = host.querySelector(":scope > .dltracker-browse-analysis");
     if (!insight && previousLayout?.dataset.analysisComplete === "true") return;
-    const signature = `${browseAnalysisSignature(record, insight, false)}:${isCouponDetailsEnabled()}`;
+    const owner = host.dltrackerPriceOwner;
+    const comparisonProduct = owner ? officialSortProduct(owner, insight?.product) : insight?.product;
+    const signature = `${browseAnalysisSignature(record, insight, false)}:${isCouponDetailsEnabled()}:${comparisonProduct?.price}:${comparisonProduct?.priceKnown}`;
     if (previousLayout?.dataset.analysisSignature === signature) return;
     const existingReminders = previousLayout?.querySelector(":scope > .dltracker-account-reminders");
     const purchased = previousLayout?.classList.contains("is-account-purchased");
@@ -9339,8 +9345,9 @@
     const id = String(record?.rjCode || insight?.product?.id || "").toUpperCase();
     if (id) layout.dataset.productId = id;
     if (existingReminders) layout.appendChild(existingReminders);
-    const owner = host.dltrackerPriceOwner;
-    const compact = createCompactPriceTags(record, insight, { loading: !record && !insight });
+    const compact = createCompactPriceTags(record, insight, {
+      loading: !record && !insight, comparisonProduct,
+    });
     if (owner) ensureBrowsePriceRenderHost(owner).replaceChildren(compact);
     else layout.appendChild(compact);
     if (insight) appendCartActivityTable(layout, insight);
@@ -13872,7 +13879,9 @@
     card.className = `${UI_CLASSNAME} dltracker-cart-layout${wasPurchased ? " is-account-purchased" : ""}`;
     card.dataset.productId = String(record.rjCode || insight?.product?.id || "").toUpperCase();
     const owner = host.dltrackerPriceOwner || getCartOwnerItem(host);
-    const compact = createCompactPriceTags(record, insight);
+    const compact = createCompactPriceTags(record, insight, {
+      comparisonProduct: owner && owner !== host ? officialSortProduct(owner, insight?.product) : insight?.product,
+    });
     if (owner && owner !== host) ensureCartPriceRenderHost(owner).replaceChildren(compact);
     else card.appendChild(compact);
     if (insight) appendCartActivityTable(card, insight);
@@ -16667,8 +16676,12 @@
       return;
     }
     host.querySelector(`.${UI_CLASSNAME}`)?.remove();
+    const context = isProductPage(location.href) ? "detail" : "compact";
+    const officialCurrentPrice = context === "detail" ? parseCurrentPrice() : undefined;
+    const comparisonProduct = Number.isFinite(officialCurrentPrice)
+      ? { ...insight?.product, price: officialCurrentPrice, priceKnown: true } : insight?.product;
     const card = createCompactPriceTags(record, insight, {
-      context: isProductPage(location.href) ? "detail" : "compact",
+      context, comparisonProduct,
     });
     host.insertBefore(card, host.querySelector(":scope > .dltracker-language-entry-detail"));
   }

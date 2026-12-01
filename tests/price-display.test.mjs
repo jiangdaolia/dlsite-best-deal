@@ -11,7 +11,7 @@ function fn(name) {
 }
 function load(names, globals = {}) {
   const sandbox = { ...globals };
-  vm.runInNewContext(`${[...new Set(["safeNumber", "dealNumber", "toYen", "hasEffectiveDiscount", "isSameLanguageHistoryRecord", ...names])].map(fn).join("\n")}
+  vm.runInNewContext(`${[...new Set(["safeNumber", "dealNumber", "toYen", "hasEffectiveDiscount", "isSameLanguageHistoryRecord", "isRecordNewLowest", ...names])].map(fn).join("\n")}
     globalThis.api = { ${names.join(",")} };`, sandbox);
   return sandbox.api;
 }

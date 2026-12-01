@@ -11,7 +11,7 @@ function fn(name) {
 }
 function load(names, globals = {}) {
   const sandbox = { ...globals };
-  const functions = ["safeNumber", "dealNumber", "toYen", "hasEffectiveDiscount", "isSameLanguageHistoryRecord", ...names];
+  const functions = ["safeNumber", "dealNumber", "toYen", "hasEffectiveDiscount", "isSameLanguageHistoryRecord", "isRecordNewLowest", ...names];
   vm.runInNewContext(`${[...new Set(functions)].map(fn).join("\n")}\nglobalThis.api = { ${names.join(",")} };`, sandbox);
   return sandbox.api;
 }
@@ -158,10 +158,12 @@ test("官网多价格节点和样式删除线原价不会覆盖现价", () => {
 
 test("详情价格独立标记，读取与重绘保留原生宿主和语言按钮顺序", () => {
   const location = { href: "detail" };
+  let officialCurrent = 1540;
   const globals = {
     document: { createElement: tag => new Element(tag) },
     UI_CLASSNAME: "dltracker", location,
     isCartPage: () => false, isProductPage: href => href === "detail",
+    parseCurrentPrice: () => officialCurrent,
     browseRecordById: new Map(), dealInsightById: new Map(),
   };
   const api = load([
@@ -185,6 +187,14 @@ test("详情价格独立标记，读取与重绘保留原生宿主和语言按�
     assert.equal(host.children[2], languageEntry);
     assert.equal(host.className, "work_buy_container", "不要把原生购买栏标成助手UI");
   }
+  for (const [price, expectedClass] of [[1408, "dltracker-chip-hot"], [1399, "dltracker-chip-hot"], [1540, "dltracker-chip-normal"]]) {
+    officialCurrent = price;
+    api.renderPriceCard(record, host);
+    assert.equal(host.querySelector(".dltracker-history-chip").classList.contains(expectedClass), true);
+    assert.match(host.querySelector(".dltracker-compact-prices").textContent, /当前 1,540円/, "颜色读取官网价，来源标签仍允许延迟");
+  }
+  const staleOnly = api.createCompactPriceTags({ ...record, currentPrice: 1408 });
+  assert.equal(staleOnly.querySelector(".dltracker-history-chip").classList.contains("dltracker-chip-hot"), false, "只有历史来源旧现价时不标橙");
   assert.equal(api.createCompactPriceTags(record).classList.contains("dltracker-detail-prices"), false);
   location.href = "browse";
   api.renderPriceCard(record, host);
@@ -313,12 +323,14 @@ test("价格标签放回原生价格列，优惠券与活动位于独立下方�
   let showCoupons = false;
   const api = load([
     "historyPricePresentation", "createCompactPriceTags", "ensureCartPriceRenderHost",
-    "ensureBrowsePriceRenderHost", "renderCartDealLayout", "renderBrowseCardAnalysis",
+    "ensureBrowsePriceRenderHost", "renderCartDealLayout", "renderBrowseCardAnalysis", "officialSortProduct",
   ], {
     document: doc, UI_CLASSNAME: "dltracker", isCouponDetailsEnabled: () => showCoupons,
     findCartPriceHost: item => item.nativePrice,
     findBrowsePriceHost: item => item.nativePrice,
     getCartOwnerItem: item => item,
+    cartCurrentPriceFromNode: () => 891,
+    cartRegularPriceFromNode: () => 1980,
     browseAnalysisSignature: () => "fixture",
     appendCartCouponTable: parent => parent.appendChild(new Element("table", "coupon-table")),
     appendCartActivityTable: parent => parent.appendChild(new Element("table", "activity-table")),
