@@ -54,6 +54,7 @@ vm.runInNewContext(
   ${functionSource("recommendationPreCouponPriceMap")}
   ${functionSource("recommendationStrongestDiscountRate")}
   ${functionSource("isSameLanguageHistoryRecord")}
+  ${functionSource("hasEffectiveDiscount")}
   ${functionSource("isRecordNewLowest")}
   ${functionSource("plannerCouponsFromDeals")}
   globalThis.reachRecommendation = {
@@ -395,7 +396,7 @@ test("缺少史低或当前价高于史低都不合格", () => {
   assert.equal(isRecordNewLowest(null, 100), false);
   assert.equal(isRecordNewLowest({ lowestPrice: null }, 100), false);
   assert.equal(isRecordNewLowest({ lowestPrice: 99 }, 100), false);
-  assert.equal(isRecordNewLowest({ lowestPrice: 100 }, 100), true);
+  assert.equal(isRecordNewLowest({ lowestPrice: 100, regularPrice: 200 }, 100), true);
 });
 
 test("存在名义更强券也保留合法候选，交给整单金额决定", () => {
@@ -548,50 +549,18 @@ test("本次可到弹窗原子更新并忽略自身 DOM 变动", () => {
   );
 });
 
-test("购物车突出当前价与史低，条件价单列且保留券表和活动表", () => {
-  const layoutSource = functionSource("renderCartDealLayout");
-  const dialogSource = functionSource("renderReachDialog");
-  assert.match(layoutSource, /label: "现价"/);
-  assert.match(layoutSource, /label: "单买可用"/);
-  assert.match(layoutSource, /label: "凑单条件"/);
-  assert.match(layoutSource, /label: "史低"/);
-  assert.ok(
-    layoutSource.indexOf('label: "现价"') <
-      layoutSource.indexOf('label: "史低"'),
-  );
-  assert.match(
-    layoutSource,
-    /history\.atLowest[\s\S]*?\? "dltracker-best-reach-gold"/,
-  );
-  assert.match(layoutSource, /openReachDialog\(insight, record\.lowestPrice, "price"\)/);
-  assert.match(layoutSource, /openReachDialog\(insight, record\.lowestPrice, "status"\)/);
+test("购物车紧凑价格与按需优惠券表分开，卡片不再含购买建议", () => {
+  const layout = functionSource("renderCartDealLayout");
+  assert.match(layout, /ensureCartPriceRenderHost\(owner\)\.replaceChildren\(compact\)/);
+  assert.match(layout, /isCouponDetailsEnabled\(\)/);
+  assert.match(layout, /appendCartCouponTable\(card, insight\)/);
+  assert.doesNotMatch(layout, /openReachDialog|cartDealStatus/);
+  assert.match(layout, /appendCartActivityTable\(card, insight\)/);
   assert.match(functionSource("appendCartCouponTable"),
     /\["折扣", "使用条件", "可用次数", "到期（中国时间）"\]/);
   assert.match(functionSource("appendCartCouponTable"), /if \(index >= 2\)/);
   assert.match(functionSource("appendCartCouponTable"), /dltracker-cart-coupon-extra/);
-  assert.match(functionSource("appendCartCouponTable"), /展开其余 \$\{insight\.couponOptions\.length - 2\} 种优惠券/);
   assert.match(functionSource("appendCartCouponTable"), /收起到前 2 种/);
-  assert.match(functionSource("appendCartActivityTable"),
-    /\["活动条件", "到期（中国时间）"\]/);
-  assert.doesNotMatch(dialogSource, /appendOrderDetails/);
-  assert.doesNotMatch(dialogSource, /自动拆单/);
-  assert.match(source, /grid-template-columns: repeat\(auto-fit, minmax\(min\(100%, 150px\), 1fr\)\)/);
-  assert.match(
-    source,
-    /@media \(max-width: 900px\)[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/,
-  );
-  assert.match(layoutSource, /dltracker-cart-reach/);
-  assert.match(layoutSource, /dltracker-cart-history/);
-  assert.match(layoutSource, /dltracker-cart-platform/);
-  assert.match(layoutSource, /cartFrameLocalizedMoney\(history\.lowest, cnyRate\)/);
-  assert.match(
-    source,
-    /@media \(max-width: 900px\)[\s\S]*?\.dltracker-cart-deal-frame \{[\s\S]*?border: 0;[\s\S]*?background: transparent/,
-  );
-  assert.match(
-    functionSource("enhanceGenericBrowseCards"),
-    /if \(cartPage\) \{\s*priceHost\.querySelector\("\.dltracker-jpy-price"\)\?\.remove\(\)/,
-  );
 });
 
 test("购物车价格框明确人民币为估算", () => {

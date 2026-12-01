@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         DLsite 最优买法 + 史低
 // @namespace    https://github.com/jiangdaolia/dlsite-best-deal
-// @version      0.7.0
-// @description  在 DLsite 页面显示史低、折后日元价、优惠券与本次可到价格
+// @version      0.7.1
+// @description  在 DLsite 页面显示平台现价与史低、比较语言版本，并按官方优惠券提供分单建议
 // @author       Syoius & Cassandra-fox; coupon insights maintained by jiangdaolia
 // @license      MIT
 // @match        https://www.dlsite.com/*
@@ -31,7 +31,7 @@
   // derived from Cassandra-fox/dlTracker. See README and LICENSE for details.
 
   const APP_NAME = "DL Price Tracker";
-  const APP_VERSION = "0.7.0";
+  const APP_VERSION = "0.7.1";
   const saleHistoryRequests = new Map();
   const SALE_HISTORY_NOT_FOUND_TTL_MS = 10 * 60 * 1000;
 
@@ -63,6 +63,7 @@
   const BROWSE_SORT_MODE_STORAGE_KEY = "dltracker-browse-sort-mode";
   const BROWSE_SORT_MODE_FAVORITE_STORAGE_KEY = "dltracker-browse-sort-mode-favorite";
   const LOWEST_FIRST_STORAGE_KEY = "dltracker-lowest-first";
+  const COUPON_DETAILS_STORAGE_KEY = "dltracker-show-coupon-details";
   const BROWSE_FILTER_STORAGE_KEY = "dltracker-browse-bundle-filter";
   const BROWSE_ACTIVITY_FILTER_STORAGE_KEY = "dltracker-browse-activity-filter";
   const BROWSE_COUPON_FILTER_STORAGE_KEY = "dltracker-browse-coupon-filter";
@@ -115,6 +116,12 @@
   const MAX_PRODUCT_METADATA_BATCH = 100;
   const MAX_PRODUCT_METADATA_ENTRIES = 2000;
   const RELEASE_NOTES = {
+    "0.7.1": [
+      "恢复当前价、史低 OFF 和趋势按钮的紧凑布局，可用优惠券表由独立开关控制",
+      "史低优先将没有历史或折扣记录的作品排在最后，不再把原价误判为当前史低",
+      "语言比较只展示平台现价与折扣，叠券金额和购买判断统一放入分单建议",
+      "分单作品仿照购物车显示封面与名称，按订单分组，编号收进次要详情",
+    ],
     "0.7.0": [
       "修正满减金额与整单用券范围，当前单买价和需凑单条件分开展示",
       "恢复独立史低优先开关，历史折扣使用历史原价，人民币折算标明约数",
@@ -761,6 +768,7 @@
   let browseNativeSortPending = false;
   let browseSortModeRuntime = null;
   const lowestFirstRuntime = new Map();
+  let couponDetailsRuntime = null;
   let pendingCartAdd = null;
   let cartRefreshInFlight = null;
   let dealToastTimer = null;
@@ -1690,6 +1698,7 @@
     const existed = item.querySelector(".dltracker-cart-host");
     const placement = findCartOperationAnchor(item);
     if (existed) {
+      existed.dltrackerPriceOwner = item;
       const oldParent = existed.parentElement;
       oldParent?.classList.remove("dltracker-cart-layout-parent");
       const needsMove = placement.parent && placement.before !== existed && (
@@ -1704,12 +1713,26 @@
 
     const host = document.createElement("div");
     host.className = "dltracker-cart-host";
+    host.dltrackerPriceOwner = item;
     if (placement.parent) {
       placement.parent.insertBefore(host, placement.before);
       return host;
     }
 
     item.appendChild(host);
+    return host;
+  }
+
+  function ensureCartPriceRenderHost(item) {
+    let priceHost = findCartPriceHost(item);
+    if (priceHost?.tagName === "SPAN" && priceHost.parentElement) priceHost = priceHost.parentElement;
+    const parent = priceHost || item.querySelector(".cart_list_item_inner") || item;
+    let host = item.querySelector(".dltracker-cart-price-host");
+    if (!host) {
+      host = document.createElement("div");
+      host.className = "dltracker-cart-price-host";
+    }
+    if (host.parentElement !== parent) parent.appendChild(host);
     return host;
   }
 
@@ -1816,6 +1839,7 @@
   function removeStaleCartEnhancements() {
     const selectors = [
       ".dltracker-cart-host",
+      ".dltracker-cart-price-host",
       ".dltracker-language-entry-cart",
     ].join(",");
     const ownerSelector = [
@@ -2700,8 +2724,9 @@
   }
 
   function compareDealSortEntries(a, b, mode, lowestFirst = false) {
-    if (lowestFirst && Boolean(a.isNewLowest) !== Boolean(b.isNewLowest)) {
-      return a.isNewLowest ? -1 : 1;
+    if (lowestFirst) {
+      const rank = (entry) => entry.historyRank ?? (entry.isNewLowest ? 0 : 1);
+      if (rank(a) !== rank(b)) return rank(a) - rank(b);
     }
     if (mode === "native") return a.order - b.order;
     if (mode === "platform-expiry") {
@@ -5014,6 +5039,24 @@
     return snapshot;
   }
 
+  function nativePriceText(node) {
+    if (!node) return "";
+    const clean = node.cloneNode(true);
+    const injectedSelector = [
+      `.${UI_CLASSNAME}`,
+      `.${DEAL_INSIGHT_CLASSNAME}`,
+      ".dltracker-jpy-price",
+      "[class^='dltracker-']",
+      "[class*=' dltracker-']",
+      "[class^='dlcr-']",
+      "[class*=' dlcr-']",
+    ].join(",");
+    // 标签紧邻原生价格时，重复读取仍只接受站点自己的价格文本。
+    if (clean.matches?.(injectedSelector)) return "";
+    for (const injected of clean.querySelectorAll(injectedSelector)) injected.remove();
+    return clean.textContent || "";
+  }
+
   function cartCurrentPriceFromNode(node) {
     const priceHost = firstElementBySelectors([
       ".n_work_price_wrap",
@@ -5021,19 +5064,7 @@
       "[class*='price']",
     ], node);
     if (priceHost) {
-      const clean = priceHost.cloneNode(true);
-      for (const injected of clean.querySelectorAll([
-        `.${UI_CLASSNAME}`,
-        `.${DEAL_INSIGHT_CLASSNAME}`,
-        ".dltracker-jpy-price",
-        "[class^='dltracker-']",
-        "[class*=' dltracker-']",
-        "[class^='dlcr-']",
-        "[class*=' dlcr-']",
-      ].join(","))) {
-        injected.remove();
-      }
-      const textPrice = lastYenPriceFromText(clean.textContent);
+      const textPrice = lastYenPriceFromText(nativePriceText(priceHost));
       if (Number.isFinite(textPrice) && textPrice >= 0) return textPrice;
     }
     for (const name of [
@@ -5084,7 +5115,7 @@
       if (!id) continue;
       if (seen.has(id)) continue;
       seen.add(id);
-      const priceText = node.querySelector(".work_price, .n_work_price_wrap, [class*='price']")?.textContent || "";
+      const priceText = nativePriceText(node.querySelector(".work_price, .n_work_price_wrap, [class*='price']"));
       const cnyPrice = lastCnyPriceFromText(priceText);
       const price = cartCurrentPriceFromNode(node);
       products.push({
@@ -6009,7 +6040,10 @@
   function ensureBrowseAnalysisHost(card) {
     const existed = card.querySelector(":scope > .dltracker-browse-analysis-host") ||
       card.querySelector(".dltracker-browse-analysis-host");
-    if (existed) return existed;
+    if (existed) {
+      existed.dltrackerPriceOwner = card;
+      return existed;
+    }
     const anchor = findBrowseTagAnchor(card);
     const parent = anchor?.parentElement || firstElementBySelectors([
       ".work_info",
@@ -6019,6 +6053,7 @@
     ], card) || card;
     const host = document.createElement(parent.tagName === "DL" ? "dd" : "div");
     host.className = "dltracker-browse-analysis-host";
+    host.dltrackerPriceOwner = card;
     if (anchor?.parentElement === parent) {
       anchor.insertAdjacentElement("afterend", host);
     } else {
@@ -6027,9 +6062,22 @@
     return host;
   }
 
+  function ensureBrowsePriceRenderHost(card) {
+    let priceHost = findBrowsePriceHost(card);
+    if (priceHost?.tagName === "SPAN" && priceHost.parentElement) priceHost = priceHost.parentElement;
+    const parent = priceHost || card;
+    let host = card.querySelector(".dltracker-browse-price-host");
+    if (!host) {
+      host = document.createElement("div");
+      host.className = "dltracker-browse-price-host";
+    }
+    if (host.parentElement !== parent) parent.appendChild(host);
+    return host;
+  }
+
   function removeLegacyBrowseAnalysis(card, keepHost) {
     for (const ui of card.querySelectorAll(`.${UI_CLASSNAME}`)) {
-      if (keepHost.contains(ui) || ui.closest(".dltracker-cart-host")) continue;
+      if (keepHost.contains(ui) || ui.closest(".dltracker-cart-host, .dltracker-cart-price-host, .dltracker-browse-price-host")) continue;
       const wrapper = ui.parentElement;
       ui.remove();
       if (wrapper?.matches(".dltracker-inline-host, .dltracker-wishlist-host") &&
@@ -6123,6 +6171,59 @@
     } catch {
       return false;
     }
+  }
+
+  function isCouponDetailsEnabled() {
+    if (couponDetailsRuntime !== null) return couponDetailsRuntime;
+    try {
+      return localStorage.getItem(COUPON_DETAILS_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function setCouponDetailsEnabled(enabled) {
+    couponDetailsRuntime = Boolean(enabled);
+    try {
+      localStorage.setItem(COUPON_DETAILS_STORAGE_KEY, enabled ? "1" : "0");
+    } catch { /* 本页仍保留选择。 */ }
+  }
+
+  function createCouponDetailsToggle() {
+    const label = document.createElement("label");
+    label.className = "dltracker-coupon-details-toggle";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = isCouponDetailsEnabled();
+    input.addEventListener("change", () => {
+      setCouponDetailsEnabled(input.checked);
+      for (const control of document.querySelectorAll(".dltracker-coupon-details-toggle input")) {
+        control.checked = input.checked;
+      }
+      rerenderAccountDealLayouts();
+    });
+    const text = document.createElement("span");
+    text.textContent = "显示可用优惠券";
+    label.append(input, text);
+    return label;
+  }
+
+  function injectCartCouponDetailsToggle() {
+    if (!isCartPage(location.href)) return;
+    const firstItem = getCartItems().find((item) => isRenderableCartItem(item));
+    const section = firstItem?.closest("section") || firstItem?.parentElement;
+    if (!section) return;
+    let controls = section.querySelector(":scope > .dltracker-cart-display-controls");
+    if (!controls) {
+      controls = document.createElement("div");
+      controls.className = "dltracker-cart-display-controls";
+      controls.appendChild(createCouponDetailsToggle());
+      const heading = section.querySelector(":scope > .contents_sub_title, :scope > h2");
+      if (heading) heading.insertAdjacentElement("afterend", controls);
+      else section.insertBefore(controls, section.firstChild);
+    }
+    const input = controls.querySelector("input");
+    if (input) input.checked = isCouponDetailsEnabled();
   }
 
   function setLowestFirstEnabled(enabled) {
@@ -6399,6 +6500,7 @@
         node,
         order,
         isNewLowest: isRecordNewLowest(record, insight?.product?.price, insight?.product),
+        historyRank: historySortRank(record, insight?.product?.price, insight?.product),
         reachRank,
         hypotheticalPrice: reachRank >= 0
           ? calculateHypotheticalPrice(insight?.product, insight?.bestReach)
@@ -6774,7 +6876,7 @@
       accountButton.className = "dltracker-account-info-button";
       accountButton.textContent = "账号信息";
       controls.append(createLowestFirstToggle(() => void applyBrowseSortAndFilter()),
-        sortLabel, offerFilterButton, accountButton);
+        createCouponDetailsToggle(), sortLabel, offerFilterButton, accountButton);
     }
     if (anchor.before !== controls &&
       (controls.parentElement !== anchor.parent ||
@@ -6785,6 +6887,8 @@
     if (sort) sort.value = getBrowseSortMode();
     const lowestToggle = controls.querySelector(".dltracker-lowest-first-toggle input");
     if (lowestToggle) lowestToggle.checked = isLowestFirstEnabled();
+    const couponToggle = controls.querySelector(".dltracker-coupon-details-toggle input");
+    if (couponToggle) couponToggle.checked = isCouponDetailsEnabled();
     let purchasedButton = controls.querySelector(".dltracker-hide-purchased-button");
     if (!purchasedButton) {
       purchasedButton = document.createElement("button");
@@ -7921,17 +8025,22 @@
         (sum, line) => sum + Math.max(0, dealNumber(line.price)),
         0,
       );
-      let allocated = 0;
-      let targetIndex = 0;
+      const discountTotal = Math.max(0, Math.min(Math.floor(dealNumber(order.discount)), couponBase));
+      const shares = targets.map((line, index) => {
+        const price = Math.max(0, dealNumber(line.price));
+        const ideal = couponBase > 0 ? discountTotal * price / couponBase : 0;
+        return { line, index, price, discount: Math.floor(ideal), remainder: ideal - Math.floor(ideal) };
+      });
+      let remaining = discountTotal - shares.reduce((sum, share) => sum + share.discount, 0);
+      for (const share of [...shares].sort((a, b) => b.remainder - a.remainder || a.index - b.index)) {
+        if (remaining <= 0) break;
+        if (share.discount >= share.price) continue;
+        share.discount += 1;
+        remaining -= 1;
+      }
+      const discounts = new Map(shares.map((share) => [share.line.id, share.discount]));
       for (const line of order.lines || []) {
-        let discount = 0;
-        if (line.couponTarget && couponBase > 0 && order.discount > 0) {
-          discount = targetIndex === targets.length - 1
-            ? order.discount - allocated
-            : Math.floor(order.discount * dealNumber(line.price) / couponBase);
-          allocated += discount;
-          targetIndex += 1;
-        }
+        const discount = discounts.get(line.id) || 0;
         result.set(
           String(line.id).toUpperCase(),
           Math.max(0, dealNumber(line.price) - discount),
@@ -9025,6 +9134,7 @@
         ? Math.max(0, (1 - lowest / regular) * 100)
         : null;
     if (!Number.isFinite(lowest)) return { lowest, rate, atLowest: false, status: "暂无史低数据" };
+    if (!hasEffectiveDiscount(record)) return { lowest, rate: null, atLowest: false, status: "无折扣记录" };
     if (!Number.isFinite(current)) return { lowest, rate, atLowest: false, status: "现价未确认" };
     const difference = Math.round(current) - Math.round(lowest);
     return {
@@ -9129,131 +9239,90 @@
     });
   }
 
+  function createCompactPriceTags(record, insight = null, { loading = false } = {}) {
+    const card = document.createElement("div");
+    card.className = `${UI_CLASSNAME} dltracker-compact-prices`;
+    const id = String(record?.rjCode || insight?.product?.id || "").toUpperCase();
+    if (id) card.dataset.productId = id;
+    const product = insight?.product;
+    const current = product?.priceKnown === false ? undefined
+      : safeNumber(product?.price) ?? safeNumber(record?.currentPrice);
+    const sameLanguage = isSameLanguageHistoryRecord(record, product);
+    const lowest = sameLanguage ? safeNumber(record?.lowestPrice) : undefined;
+    const discounted = Number.isFinite(lowest) && hasEffectiveDiscount(record);
+    if (Number.isFinite(current)) {
+      const chip = document.createElement("span");
+      chip.className = "dltracker-chip dltracker-chip-current";
+      chip.textContent = `当前 ${toYen(current)}`;
+      card.appendChild(chip);
+    }
+    const history = document.createElement("button");
+    history.type = "button";
+    history.className = `dltracker-chip dltracker-history-chip ${discounted
+      ? "dltracker-chip-normal" : "dltracker-chip-current"}`;
+    const label = document.createElement("span");
+    label.className = "dltracker-chip-text";
+    label.textContent = discounted ? `史低 ${toYen(lowest)}`
+      : Number.isFinite(lowest) ? "无折扣记录"
+        : loading ? "史低读取中…" : "暂无史低数据";
+    history.appendChild(label);
+    if (discounted) {
+      const rate = historyPricePresentation(record, current, product).rate;
+      if (Number.isFinite(rate) && rate > 0) {
+        const off = document.createElement("span");
+        off.className = "dltracker-off-badge";
+        off.textContent = `${Math.round(rate)}OFF`;
+        history.appendChild(off);
+      }
+    }
+    history.disabled = loading || !id;
+    history.title = "查看打折记录";
+    history.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!history.disabled) void openSaleHistoryDialog(id, record, product);
+    });
+    card.appendChild(history);
+    if (record?.dlwatcherUrl) {
+      const trend = document.createElement("a");
+      trend.className = "dltracker-btn dltracker-compact-trend";
+      trend.textContent = "查看价格趋势";
+      trend.href = record.dlwatcherUrl;
+      trend.target = "_blank";
+      trend.rel = "noopener noreferrer";
+      trend.addEventListener("click", (event) => event.stopPropagation());
+      card.appendChild(trend);
+    }
+    return card;
+  }
+
   function renderBrowseCardAnalysis(host, record, insight) {
     if (!host) return;
     const previousLayout = host.querySelector(":scope > .dltracker-browse-analysis");
-    // 异步重跑时保留已完成结果，不让卡片退回“读取中”后再闪回来。
     if (!insight && previousLayout?.dataset.analysisComplete === "true") return;
-    const stacked = shouldStackBrowseAnalysis();
-    const signature = browseAnalysisSignature(record, insight, stacked);
+    const signature = `${browseAnalysisSignature(record, insight, false)}:${isCouponDetailsEnabled()}`;
     if (previousLayout?.dataset.analysisSignature === signature) return;
-    const existingReminders = previousLayout?.querySelector(
-      ":scope > .dltracker-account-reminders",
-    );
+    const existingReminders = previousLayout?.querySelector(":scope > .dltracker-account-reminders");
     const purchased = previousLayout?.classList.contains("is-account-purchased");
     const layout = document.createElement("section");
-    layout.className = `${UI_CLASSNAME} dltracker-browse-analysis${
-      stacked ? " is-stacked" : ""
-    }${purchased ? " is-account-purchased" : ""}`;
+    layout.className = `${UI_CLASSNAME} dltracker-browse-analysis${purchased ? " is-account-purchased" : ""}`;
     layout.dataset.analysisSignature = signature;
     layout.dataset.analysisComplete = insight ? "true" : "false";
-    if (existingReminders) layout.appendChild(existingReminders);
     const id = String(record?.rjCode || insight?.product?.id || "").toUpperCase();
     if (id) layout.dataset.productId = id;
-    if (Number.isFinite(record?.lowestPrice)) {
-      layout.dataset.lowestPrice = String(record.lowestPrice);
-    }
-    const grid = document.createElement("div");
-    grid.className = "dltracker-browse-analysis-grid";
-    const prices = purchasePricePresentation(insight);
-    const history = historyPricePresentation(record, prices.current, insight?.product);
-    const lowestPrice = history.lowest;
-    const cnyRate = currencyRateFromProducts([insight?.product]);
-    grid.appendChild(createBrowseAnalysisFrame({
-      className: history.atLowest
-        ? "dltracker-browse-analysis-best"
-        : "",
-      label: "现价",
-      value: Number.isFinite(prices.current)
-        ? cartLocalizedMoney(prices.current, cnyRate)
-        : "读取中",
-      valueClass: "dltracker-browse-analysis-amount",
-      rate: insight?.bestReach?.saleRate,
-      note: history.status,
-    }));
-    grid.appendChild(createBrowseAnalysisFrame({
-      tag: "button",
-      label: "史低",
-      value: Number.isFinite(lowestPrice)
-        ? cartLocalizedMoney(lowestPrice, cnyRate)
-        : "暂无",
-      valueClass: Number.isFinite(lowestPrice)
-        ? "dltracker-browse-analysis-amount"
-        : "",
-      rate: history.rate,
-      onActivate: () => openSaleHistoryDialog(id, record, insight?.product),
-    }));
-    if (Number.isFinite(prices.single) && prices.single < prices.current) {
-      grid.appendChild(createBrowseAnalysisFrame({
-        tag: "button",
-        className: "dltracker-purchase-price",
-        label: "单买可用",
-        value: cartLocalizedMoney(prices.single, cnyRate),
-        note: "使用已读取的可用优惠券",
-        onActivate: () => openReachDialog(insight, lowestPrice, "price"),
-      }));
-    }
-    if (Number.isFinite(prices.conditional) || prices.requiresSpend > 0) {
-      grid.appendChild(createBrowseAnalysisFrame({
-        tag: "button",
-        className: "dltracker-conditional-price",
-        label: "凑单条件",
-        value: Number.isFinite(prices.conditional)
-          ? `${cartLocalizedMoney(prices.conditional, cnyRate)}起`
-          : `满 ${toYen(prices.requiresSpend)}`,
-        note: "需满足条件；非单买价",
-        onActivate: () => openReachDialog(insight, lowestPrice, "price"),
-      }));
-    }
-    grid.appendChild(createBrowseAnalysisFrame({
-      className: `dltracker-browse-analysis-trend${record?.dlwatcherUrl ? "" : " is-disabled"}`,
-      label: "趋势",
-      href: record?.dlwatcherUrl || "",
-    }));
-    layout.appendChild(grid);
-
-    if (insight) {
-      const couponLabels = insight.couponOptions
-        .slice(0, 2)
-        .map(compactCouponListLabel);
-      const offerGroups = [];
-      if (couponLabels.length) {
-        const labels = [...couponLabels];
-        if (insight.couponOptions.length > 2) {
-          labels.push(`+${insight.couponOptions.length - 2}种`);
-        }
-        offerGroups.push({ label: "可用优惠券：", values: labels });
-      }
-      if (insight.bulkRule) {
-        offerGroups.push({
-          label: "平台活动：",
-          values: [bulkRuleLabel(insight.bulkRule)],
-        });
-      }
-      if (offerGroups.length || insight.partial) {
-        const offers = document.createElement("div");
-        offers.className = "dltracker-browse-analysis-offers";
-        for (const offerGroup of offerGroups) {
-          const group = document.createElement("span");
-          group.className = "dltracker-browse-analysis-offer-group";
-          const title = document.createElement("strong");
-          title.textContent = offerGroup.label;
-          group.appendChild(title);
-          offerGroup.values.forEach((value) => {
-            const item = document.createElement("span");
-            item.className = "dltracker-browse-analysis-offer-item";
-            item.textContent = value;
-            group.appendChild(item);
-          });
-          offers.appendChild(group);
-        }
-        if (insight.partial) {
-          const partial = document.createElement("span");
-          partial.className = "dltracker-browse-analysis-offer-group";
-          applyPartialReasonText(partial, insight);
-          offers.appendChild(partial);
-        }
-        layout.appendChild(offers);
+    if (existingReminders) layout.appendChild(existingReminders);
+    const owner = host.dltrackerPriceOwner;
+    const compact = createCompactPriceTags(record, insight, { loading: !record && !insight });
+    if (owner) ensureBrowsePriceRenderHost(owner).replaceChildren(compact);
+    else layout.appendChild(compact);
+    if (insight) appendCartActivityTable(layout, insight);
+    if (insight && isCouponDetailsEnabled()) {
+      appendCartCouponTable(layout, insight);
+      if (insight.partial) {
+        const partial = document.createElement("div");
+        partial.className = "dltracker-deal-partial";
+        applyPartialReasonText(partial, insight);
+        layout.appendChild(partial);
       }
     }
     host.replaceChildren(layout);
@@ -10168,7 +10237,7 @@
     const box = li?.querySelector?.(".work_price");
     if (!box) return "";
     const method = box.querySelector?.(".payment_method");
-    const text = String(box.textContent || "");
+    const text = nativePriceText(box);
     return (method?.textContent ? text.split(method.textContent).join(" ") : text)
       .replace(/[\u00a0\u3000]/g, " ")
       .replace(/\s+/g, " ")
@@ -12729,20 +12798,14 @@
           (purchasableIds.includes(statusId) ? statusId : "") ||
           (purchasableIds.length === 1 ? purchasableIds[0] : "");
         if (chosen) state.selectedByParent[edition.parentId] = chosen;
-        // 语言母作品用于归并和同语言史低；优惠与到手价必须对应实际购买的译者 SKU。
+        // 语言母作品用于归并和同语言史低；现价只读实际译者 SKU 的平台价格。
         const quoteProduct = children.find((child) => child.id === chosen) ||
           (chosen === edition.parentId ? product : null);
-        const insight = quoteProduct ? await buildInsight(
-          quoteProduct,
-          latestDealContext.coupons,
-          latestDealContext.cartSnapshot.active || [],
-          [],
-        ) : null;
-        const singlePrice = insight?.bestReach?.singlePrice;
-        const theoreticalPrice = quoteProduct
-          ? Number.isFinite(singlePrice) ? singlePrice
-            : calculateHypotheticalPrice(quoteProduct, insight.bestReach)
-          : Number.POSITIVE_INFINITY;
+        if (quoteProduct && (quoteProduct.priceKnown === false ||
+          !Number.isFinite(quoteProduct.price) || quoteProduct.price < 0)) {
+          throw new Error("该译者商品的平台价格未取得，请重试");
+        }
+        const currentPrice = quoteProduct ? quoteProduct.price : Number.POSITIVE_INFINITY;
         const record = /^[RB]J/i.test(edition.parentId)
           ? await buildOrUpdateRecord({
               rjCode: edition.parentId,
@@ -12769,9 +12832,9 @@
           boughtId,
           purchased: Boolean(boughtId),
           stopped: purchasableIds.length === 0,
-          insight,
-          theoreticalPrice,
-          record: record || { rjCode: edition.parentId },
+          currentPrice,
+          record: record && isSameLanguageHistoryRecord(record, product)
+            ? record : { rjCode: edition.parentId },
           current: edition.parentId === sourceIdentity.parentId,
           error: "",
         });
@@ -12781,7 +12844,7 @@
           current: edition.parentId === sourceIdentity.parentId,
           stopped: true,
           error: error instanceof Error ? error.message : String(error),
-          theoreticalPrice: Number.POSITIVE_INFINITY,
+          currentPrice: Number.POSITIVE_INFINITY,
         });
       }
     }
@@ -12791,11 +12854,11 @@
   function sortLanguageComparisonRows(rows) {
     return [...rows].sort((a, b) => {
       if (a.current !== b.current) return a.current ? -1 : 1;
-      const aPrice = Number.isFinite(a.theoreticalPrice)
-        ? a.theoreticalPrice
+      const aPrice = Number.isFinite(a.currentPrice)
+        ? a.currentPrice
         : Number.POSITIVE_INFINITY;
-      const bPrice = Number.isFinite(b.theoreticalPrice)
-        ? b.theoreticalPrice
+      const bPrice = Number.isFinite(b.currentPrice)
+        ? b.currentPrice
         : Number.POSITIVE_INFINITY;
       return aPrice - bPrice || a.displayOrder - b.displayOrder;
     });
@@ -12803,29 +12866,29 @@
 
   function languageWinnerRows(rows) {
     const eligible = rows.filter((row) => !row.error && !row.stopped &&
-      Number.isFinite(row.theoreticalPrice));
+      Number.isFinite(row.currentPrice));
     if (!eligible.length) return [];
-    const best = Math.min(...eligible.map((row) => row.theoreticalPrice));
-    return eligible.filter((row) => row.theoreticalPrice === best);
+    const best = Math.min(...eligible.map((row) => row.currentPrice));
+    return eligible.filter((row) => row.currentPrice === best);
   }
 
   function languageComparisonConclusion(rows, cnyRate) {
     const winners = languageWinnerRows(rows);
     const current = rows.find((row) => row.current && !row.error);
     const failed = rows.filter((row) => row.error).length;
-    if (!winners.length || !current || !Number.isFinite(current.theoreticalPrice)) {
+    if (!winners.length || !current || !Number.isFinite(current.currentPrice)) {
       return `比较数据不足${failed ? `，${failed} 个语言读取失败` : ""}`;
     }
     const suffix = failed ? `｜另有 ${failed} 个语言读取失败` : "";
     if (winners.some((row) => row.current)) {
       if (winners.length > 1) {
-        return `${winners.map((row) => row.language).join("、")}单买到手价并列最低${suffix}`;
+        return `${winners.map((row) => row.language).join("、")}平台现价并列最低${suffix}`;
       }
-      return `当前${current.language}版本单买到手价最低${suffix}`;
+      return `当前${current.language}版本平台现价最低${suffix}`;
     }
     const winner = winners[0];
-    const difference = Math.max(0, current.theoreticalPrice - winner.theoreticalPrice);
-    return `${winner.language}版本单买更优惠，比当前便宜${cartLocalizedMoney(difference, cnyRate)}${suffix}`;
+    const difference = Math.max(0, current.currentPrice - winner.currentPrice);
+    return `${winner.language}版本平台现价更低，比当前便宜${cartLocalizedMoney(difference, cnyRate)}${suffix}`;
   }
 
   function languageRowStatusText(row) {
@@ -13004,11 +13067,11 @@
   }
 
   function appendLanguageDiscountCell(row, parent) {
+    const sameLanguageHistory = isSameLanguageHistoryRecord(row.record, row.product || row.quoteProduct);
     const rates = [
-      Number.isFinite(row.theoreticalPrice) && dealNumber(row.quoteProduct?.officialPrice) > 0
-        ? (1 - row.theoreticalPrice / row.quoteProduct.officialPrice) * 100 : null,
-      dealNumber(row.insight?.bestReach?.saleRate),
-      Number.isFinite(row.record?.lowestPrice) && dealNumber(row.record?.regularPrice) > 0
+      Number.isFinite(row.currentPrice) && dealNumber(row.quoteProduct?.officialPrice) > 0
+        ? Math.max(0, (1 - row.currentPrice / row.quoteProduct.officialPrice) * 100) : null,
+      sameLanguageHistory && Number.isFinite(row.record?.lowestPrice) && dealNumber(row.record?.regularPrice) > 0
         ? (1 - row.record.lowestPrice /
           dealNumber(row.record.regularPrice)) * 100
         : null,
@@ -13019,7 +13082,7 @@
       const span = document.createElement("span");
       span.textContent = Number.isFinite(rate)
         ? rate > 0 ? compactOff(rate) : "无折扣"
-        : index === 2 ? "暂无" : "—";
+        : index === 1 ? "暂无" : "—";
       if (Number.isFinite(rate) && rate > 0 && Math.abs(rate - max) < 0.01) {
         span.className = "dltracker-language-best-rate";
       }
@@ -13093,7 +13156,7 @@
     if (!state || !body) return;
     const token = ++state.renderToken;
     const initialRender = !state.rows.length || !body.firstElementChild;
-    if (initialRender) body.textContent = "正在读取语言版本与单买到手价…";
+    if (initialRender) body.textContent = "正在读取语言版本与平台现价…";
     body.setAttribute("aria-busy", "true");
     const retryParents = Array.isArray(state.retryParents) && state.retryParents.length
       ? [...state.retryParents]
@@ -13144,7 +13207,7 @@
     table.className = "dltracker-language-table";
     const head = document.createElement("thead");
     const headRow = document.createElement("tr");
-    ["语言", "作品", "日元 / 约人民币", "现在/平台/史低", "备注", "看详情", "购物车"]
+    ["语言", "作品", "现价（日元 / 约人民币）", "现价折扣 / 史低折扣", "备注", "看详情", "购物车"]
       .forEach((label) => {
         const th = document.createElement("th");
         th.textContent = label;
@@ -13165,37 +13228,22 @@
       }
       if (winners.has(row.parentId)) {
         const badge = document.createElement("small");
-        badge.textContent = "最优惠";
+        badge.textContent = "平台价最低";
         language.appendChild(badge);
       }
       const work = document.createElement("td");
       work.textContent = row.parentId;
       const price = document.createElement("td");
-      const priceButton = document.createElement("button");
-      priceButton.type = "button";
-      priceButton.className = "dltracker-language-price-button";
-      priceButton.textContent = row.error
+      const priceText = document.createElement("span");
+      priceText.textContent = row.error
         ? "读取失败"
         : !row.quoteProduct ? row.stopped ? "停售" : "请选择译者"
-          : cartFrameLocalizedMoney(row.theoreticalPrice, cnyRate);
-      priceButton.disabled = Boolean(row.error) || !row.quoteProduct;
-      if (!priceButton.disabled) priceButton.addEventListener("click", () => {
-        closeLanguageDialog();
-        openReachDialog(row.insight, row.record?.lowestPrice, "price");
-      });
-      price.appendChild(priceButton);
+          : cartFrameLocalizedMoney(row.currentPrice, cnyRate);
+      price.appendChild(priceText);
       const discounts = document.createElement("td");
-      if (row.error || !row.insight) discounts.textContent = "—/—/—";
+      if (row.error) discounts.textContent = "—/—";
       else {
-        const discountButton = document.createElement("button");
-        discountButton.type = "button";
-        discountButton.className = "dltracker-language-discount-button";
-        appendLanguageDiscountCell(row, discountButton);
-        discountButton.addEventListener("click", () => {
-          closeLanguageDialog();
-          openReachDialog(row.insight, row.record?.lowestPrice, "price");
-        });
-        discounts.appendChild(discountButton);
+        appendLanguageDiscountCell(row, discounts);
       }
       const note = document.createElement("td");
       note.textContent = row.error ? "状态：读取失败" : languageRowStatusText(row);
@@ -13328,7 +13376,7 @@
       });
       const header = document.createElement("header");
       const title = document.createElement("strong");
-      title.textContent = "语言版本优惠比较";
+      title.textContent = "语言版本价格比较";
       const close = document.createElement("button");
       close.type = "button";
       close.textContent = "×";
@@ -13343,7 +13391,7 @@
       lockReachDialogScroll();
       dialog.focus({ preventScroll: true });
       if (options.deferRender) {
-        body.textContent = "正在恢复语言版本优惠比较…";
+        body.textContent = "正在恢复语言版本价格比较…";
       } else {
         await renderLanguageComparisonDialog();
       }
@@ -13790,115 +13838,18 @@
   function renderCartDealLayout(host, record, insight) {
     if (!host || !record) return;
     const previousLayout = host.querySelector(".dltracker-cart-layout");
-    const preservedReminders = previousLayout?.querySelector(
-      ":scope > .dltracker-account-reminders",
-    );
+    const preservedReminders = previousLayout?.querySelector(":scope > .dltracker-account-reminders");
     const wasPurchased = previousLayout?.classList.contains("is-account-purchased");
     const card = document.createElement("section");
-    card.className = `${UI_CLASSNAME} dltracker-cart-layout${
-      wasPurchased ? " is-account-purchased" : ""
-    }`;
+    card.className = `${UI_CLASSNAME} dltracker-cart-layout${wasPurchased ? " is-account-purchased" : ""}`;
     card.dataset.productId = String(record.rjCode || insight?.product?.id || "").toUpperCase();
-    if (typeof record.lowestPrice === "number") {
-      card.dataset.lowestPrice = String(record.lowestPrice);
-    }
-    const allForRate = insight
-      ? [
-          insight.product,
-          ...(latestDealContext.cartSnapshot.active || []),
-          ...(latestDealContext.cartSnapshot.later || []),
-        ]
-      : [];
-    const cnyRate = currencyRateFromProducts(allForRate);
-    const grid = document.createElement("div");
-    grid.className = "dltracker-cart-deal-grid";
-    const prices = purchasePricePresentation(insight);
-    const history = historyPricePresentation(record, prices.current, insight?.product);
-    if (!insight) {
-      grid.appendChild(createCartDealPriceFrame({
-        className: "dltracker-cart-reach",
-        label: "现价",
-        price: "价格读取中",
-        rate: null,
-      }));
-    } else {
-      grid.appendChild(createCartDealPriceFrame({
-        className: [
-          "dltracker-cart-platform",
-          history.atLowest
-            ? "dltracker-best-reach-gold"
-            : "",
-        ].filter(Boolean).join(" "),
-        label: "现价",
-        price: cartFrameLocalizedMoney(prices.current, cnyRate),
-        rate: insight.bestReach.saleRate,
-        note: history.status,
-      }));
-    }
-    const historyClassNames = ["dltracker-cart-history"];
-    if (!Number.isFinite(history.lowest)) {
-      historyClassNames.push("is-unavailable");
-    }
-    grid.appendChild(createCartDealPriceFrame({
-      tag: "button",
-      className: historyClassNames.join(" "),
-      label: "史低",
-      price: Number.isFinite(history.lowest)
-          ? cartFrameLocalizedMoney(history.lowest, cnyRate)
-          : "暂无数据",
-      rate: history.rate,
-      onActivate: () => openSaleHistoryDialog(record.rjCode || insight?.product?.id, record, insight?.product),
-    }));
-    if (Number.isFinite(prices.single) && prices.single < prices.current) {
-      grid.appendChild(createCartDealPriceFrame({
-        tag: "button",
-        className: "dltracker-cart-reach dltracker-purchase-price",
-        label: "单买可用",
-        price: cartFrameLocalizedMoney(prices.single, cnyRate),
-        note: "使用已读取的可用优惠券",
-        onActivate: () => openReachDialog(insight, record.lowestPrice, "price"),
-      }));
-    }
-    if (Number.isFinite(prices.conditional) || prices.requiresSpend > 0) {
-      grid.appendChild(createCartDealPriceFrame({
-        tag: "button",
-        className: "dltracker-conditional-price",
-        label: "凑单条件",
-        price: Number.isFinite(prices.conditional)
-          ? `${cartFrameLocalizedMoney(prices.conditional, cnyRate)}起`
-          : `满 ${toYen(prices.requiresSpend)}`,
-        note: "需满足条件；非单买价",
-        onActivate: () => openReachDialog(insight, record.lowestPrice, "price"),
-      }));
-    }
-    const status = cartDealStatus(insight);
-    const statusButton = document.createElement("button");
-    statusButton.type = "button";
-    statusButton.className = `dltracker-cart-deal-frame dltracker-cart-status is-${status}`;
-    statusButton.textContent = cartDealStatusLabel(status);
-    statusButton.disabled = !insight;
-    if (insight) {
-      statusButton.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        openReachDialog(insight, record.lowestPrice, "status");
-      });
-    }
-    grid.appendChild(statusButton);
-    const trend = document.createElement(record.dlwatcherUrl ? "a" : "span");
-    trend.className = "dltracker-cart-deal-frame dltracker-cart-trend";
-    trend.textContent = "价格趋势";
-    if (record.dlwatcherUrl) {
-      trend.href = record.dlwatcherUrl;
-      trend.target = "_blank";
-      trend.rel = "noopener noreferrer";
-      trend.addEventListener("click", (event) => event.stopPropagation());
-    }
-    grid.appendChild(trend);
-    card.appendChild(grid);
-    if (insight) {
+    const owner = host.dltrackerPriceOwner || getCartOwnerItem(host);
+    const compact = createCompactPriceTags(record, insight);
+    if (owner && owner !== host) ensureCartPriceRenderHost(owner).replaceChildren(compact);
+    else card.appendChild(compact);
+    if (insight) appendCartActivityTable(card, insight);
+    if (insight && isCouponDetailsEnabled()) {
       appendCartCouponTable(card, insight);
-      appendCartActivityTable(card, insight);
       if (insight.partial) {
         const partial = document.createElement("div");
         partial.className = "dltracker-deal-partial";
@@ -13935,7 +13886,7 @@
       note.className = "dltracker-price-note";
       note.textContent = Number.isFinite(prices.conditional)
         ? `凑单条件价 ${cartFrameLocalizedMoney(prices.conditional, cnyRate)}起；非单买价`
-        : `满 ${toYen(prices.requiresSpend)} 可考虑满减券`;
+        : `还差 ${toYen(prices.requiresSpend)} 可考虑满减券`;
       badge.appendChild(note);
     }
     const open = (event) => {
@@ -13951,49 +13902,17 @@
   }
 
   function refreshHistoryReachBadges(id) {
-    const insight = dealInsightById.get(String(id).toUpperCase());
-    for (const card of document.querySelectorAll(
-      `.${UI_CLASSNAME}[data-product-id="${String(id).toUpperCase()}"]`,
-    )) {
+    const key = String(id).toUpperCase();
+    const insight = dealInsightById.get(key);
+    const record = browseRecordById.get(key);
+    for (const card of document.querySelectorAll(`.${UI_CLASSNAME}[data-product-id="${key}"]`)) {
+      // 独立价格列由对应下方信息宿主一并更新，避免重复或重新插入旧理论价。
+      if (card.closest(".dltracker-cart-price-host, .dltracker-browse-price-host")) continue;
       const cartHost = card.closest(".dltracker-cart-host");
       const browseHost = card.closest(".dltracker-browse-analysis-host");
-      const cartRecord = browseRecordById.get(String(id).toUpperCase());
-      if (cartHost && cartRecord) {
-        renderCartDealLayout(cartHost, cartRecord, insight);
-        continue;
-      }
-      if (browseHost) {
-        if (cartRecord) renderBrowseCardAnalysis(browseHost, cartRecord, insight);
-        continue;
-      }
-      card.querySelector(".dltracker-best-reach-badge")?.remove();
-      card.querySelector(".dltracker-single-buy-badge")?.remove();
-      const chipText = card.querySelector(
-        ".dltracker-history-chip .dltracker-chip-text",
-      );
-      if (chipText && Number.isFinite(safeNumber(cartRecord?.lowestPrice))) {
-        chipText.textContent = historyChipLabel(
-          cartRecord,
-          currencyRateFromProducts([insight?.product]),
-          insight?.product?.price,
-          insight?.product,
-        );
-      }
-      if (!insight?.bestReach?.totalRate) continue;
-      const lowestPrice = Number(card.dataset.lowestPrice);
-      const badge = createBestReachBadge(
-        insight,
-        Number.isFinite(lowestPrice) ? lowestPrice : undefined,
-      );
-      const chip = card.querySelector(".dltracker-history-chip");
-      if (chip) {
-        chip?.insertAdjacentElement("afterend", badge);
-      } else {
-        card.appendChild(badge);
-      }
-      if (insight.singleBuyOptimal) {
-        badge.insertAdjacentElement("afterend", createSingleBuyBadge());
-      }
+      if (cartHost) renderCartDealLayout(cartHost, record || { rjCode: key }, insight);
+      else if (browseHost) renderBrowseCardAnalysis(browseHost, record, insight);
+      else if (card.parentElement) renderPriceCard(record || { rjCode: key }, card.parentElement);
     }
   }
 
@@ -14080,15 +13999,14 @@
         markDealProcessed(node, id);
         continue;
       }
-      const priceMatch = (priceHost.textContent || "")
-        .replace(/,/g, "")
-        .match(/(\d{1,8})\s*(?:円|JPY)/i);
+      const domPrice = lastYenPriceFromText(nativePriceText(priceHost));
+      const priceKnown = Number.isFinite(domPrice);
       const product = metadata.get(id) || {
         id,
         title: node.querySelector('a[href*="product_id/"]')?.textContent?.trim() || id,
-        price: priceMatch ? Number(priceMatch[1]) : 0,
-        priceKnown: Boolean(priceMatch),
-        officialPrice: priceMatch ? Number(priceMatch[1]) : 0,
+        price: priceKnown ? domPrice : 0,
+        priceKnown,
+        officialPrice: priceKnown ? domPrice : 0,
         cnyPrice: 0,
         voiceActors: [],
         makerId: "",
@@ -14449,9 +14367,8 @@
       item.querySelector('[class*="price"]'),
     ].filter(Boolean);
     for (const candidate of candidates) {
-      const text = (candidate.textContent || "").replace(/,/g, "");
-      const matched = text.match(/(\d{1,8})\s*(?:円|JPY)/i);
-      if (matched) return Number(matched[1]);
+      const price = lastYenPriceFromText(nativePriceText(candidate));
+      if (Number.isFinite(price)) return price;
     }
     return 0;
   }
@@ -14943,6 +14860,137 @@
     ]).sort((a, b) => a[0].localeCompare(b[0])));
   }
 
+  function selectedPlannerSafeUrl(value, { productId = "", parentId = "", image = false } = {}) {
+    if (typeof value !== "string" || !value.trim()) return "";
+    try {
+      const url = new URL(value, location.origin);
+      if (!["https:", "http:"].includes(url.protocol)) return "";
+      if (image) return url.href;
+      if (!/(^|\.)dlsite\.com$/i.test(url.hostname)) return "";
+      const linkedId = url.pathname.match(/\/product_id\/([RBV]J\d{6,})/i)?.[1]?.toUpperCase();
+      const translation = String(url.searchParams.get("translation") || "").toUpperCase();
+      if (translation && translation !== productId) return "";
+      if (linkedId === productId || (linkedId === parentId && translation === productId)) return url.href;
+    } catch { /* Invalid or non-product URLs are not used. */ }
+    return "";
+  }
+
+  function selectedPlannerProductDisplay(product, nativeItems = []) {
+    const id = String(product.id || "").toUpperCase();
+    const info = product.translationInfo || product.raw?.translation_info || {};
+    const parentId = info.is_child ? String(info.parent_workno || id).toUpperCase() : id;
+    const native = nativeItems.find((item) => extractRjCodeFromCartItem(item) === id);
+    const titleNode = native?.querySelector?.(".work_name a, .n_work_name a, a[data-product-name]");
+    const cleanTitle = (value) => {
+      const text = dealPlainText(value);
+      return text && text.toUpperCase() !== id ? text : "";
+    };
+    const title = cleanTitle(titleNode?.textContent) || cleanTitle(product.title) ||
+      cleanTitle(product.raw?.product_name || product.raw?.work_name) || "作品名称暂未取得";
+    const urlOptions = { productId: id, parentId };
+    const href = selectedPlannerSafeUrl(titleNode?.href || titleNode?.getAttribute?.("href"), urlOptions) ||
+      selectedPlannerSafeUrl(product.raw?.product_url || product.raw?.work_url, urlOptions) ||
+      languageDetailUrl(parentId, parentId !== id ? id : "", product.siteId || "");
+    const cover = native?.querySelector?.(".work_thumb img, .n_work_thumb img, .work_img img, .work_image img");
+    const rawImage = product.raw?.work_image;
+    const image = [cover?.getAttribute?.("data-src"), cover?.getAttribute?.("data-original"),
+      cover?.currentSrc, cover?.getAttribute?.("src")]
+      .map((value) => selectedPlannerSafeUrl(value, { image: true })).find(Boolean) ||
+      selectedPlannerSafeUrl(typeof rawImage === "string" ? rawImage : rawImage?.main, { image: true });
+    const nativeLanguage = dealPlainText(native?.querySelector?.(".work_language, .language_name, [data-language-label]")?.textContent);
+    const explicitLanguage = String(info.lang || "");
+    const language = nativeLanguage || (explicitLanguage ? languageDisplayName(explicitLanguage) : "");
+    const nativeMaker = dealPlainText(native?.querySelector?.(".work_maker, .maker_name")?.textContent);
+    const translator = info.is_child ? dealPlainText(product.makerName || nativeMaker) : "";
+    return { id, parentId, title, href, image, language, translator };
+  }
+
+  async function prepareSelectedPlannerProducts(products) {
+    const nativeItems = typeof getCartItems === "function" ? getCartItems() : [];
+    return Promise.all(products.map(async (product) => {
+      const plannerDisplay = selectedPlannerProductDisplay(product, nativeItems);
+      let historyRecord = null;
+      try {
+        // 只读取已缓存的同语言历史，不为分单展示追加逐作品网络请求。
+        historyRecord = await getPriceRecord(plannerDisplay.parentId);
+        if (!isSameLanguageHistoryRecord(historyRecord, product)) historyRecord = null;
+      } catch { /* Missing history never blocks a valid price quote. */ }
+      return { ...product, title: plannerDisplay.title, plannerDisplay, historyRecord };
+    }));
+  }
+
+  function appendSelectedPlannerProduct(parent, product, line, finalPrice, money) {
+    const display = product.plannerDisplay || selectedPlannerProductDisplay(product);
+    const row = document.createElement("li");
+    row.className = "dltracker-selected-product";
+    row.dataset.productId = display.id;
+    const artwork = document.createElement("a");
+    artwork.className = "dltracker-selected-artwork";
+    artwork.href = display.href;
+    artwork.target = "_blank";
+    artwork.rel = "noopener noreferrer";
+    artwork.setAttribute("aria-label", `查看 ${display.title}`);
+    const placeholder = () => {
+      const empty = document.createElement("span");
+      empty.className = "dltracker-selected-cover-placeholder";
+      empty.textContent = "暂无封面";
+      artwork.replaceChildren(empty);
+    };
+    if (display.image) {
+      const image = document.createElement("img");
+      image.src = display.image;
+      image.alt = "";
+      image.loading = "lazy";
+      image.addEventListener("error", placeholder, { once: true });
+      artwork.appendChild(image);
+    } else placeholder();
+    const content = document.createElement("div");
+    content.className = "dltracker-selected-product-content";
+    const title = document.createElement("a");
+    title.className = "dltracker-selected-product-title";
+    title.href = display.href;
+    title.target = "_blank";
+    title.rel = "noopener noreferrer";
+    title.textContent = display.title;
+    content.appendChild(title);
+    const metadata = [display.language, display.translator ? `译者：${display.translator}` : ""].filter(Boolean);
+    if (metadata.length) {
+      const meta = document.createElement("p");
+      meta.className = "dltracker-selected-product-meta";
+      meta.textContent = metadata.join(" · ");
+      content.appendChild(meta);
+    }
+    const price = document.createElement("p");
+    price.className = "dltracker-selected-product-price";
+    price.textContent = `${line.couponTarget ? "本单券后分摊" : line.dealApplied ? "本单活动价" : "本单价格"} ${money(finalPrice)}`;
+    content.appendChild(price);
+    const facts = document.createElement("p");
+    facts.className = "dltracker-selected-product-facts";
+    const pieces = [`平台 ${toYen(product.price)}`];
+    const record = product.historyRecord;
+    const lowest = record && isSameLanguageHistoryRecord(record, product) ? safeNumber(record.lowestPrice) : undefined;
+    if (Number.isFinite(lowest) && hasEffectiveDiscount(record)) {
+      const difference = Math.round(product.price - lowest);
+      pieces.push(`史低 ${toYen(lowest)}`);
+      pieces.push(difference === 0 ? "持平史低" : difference < 0
+        ? `低于记录 ${toYen(-difference)}` : `高于史低 ${toYen(difference)}`);
+    } else if (Number.isFinite(lowest)) pieces.push(`历史记录价 ${toYen(lowest)} · 无折扣记录`);
+    else pieces.push("暂无同语言史低记录");
+    if (line.dealApplied) pieces.push("参加本单平台活动");
+    facts.textContent = pieces.join(" · ");
+    content.appendChild(facts);
+    const details = document.createElement("details");
+    details.className = "dltracker-selected-product-details";
+    const summary = document.createElement("summary");
+    summary.textContent = "商品详情";
+    const sku = document.createElement("p");
+    sku.textContent = `实际商品：${display.id}${display.parentId !== display.id ? ` · 同语言母作品：${display.parentId}` : ""}`;
+    details.append(summary, sku);
+    content.appendChild(details);
+    row.append(artwork, content);
+    parent.appendChild(row);
+  }
+
   function selectedPlanCouponStamp() {
     const cache = loadDealCache().coupons || {};
     return `${currentAccountKey()}:${cache.loaded}:${cache.fetchedAt}:${quickHash(JSON.stringify(cache.raw || []))}`;
@@ -14952,6 +15000,7 @@
     if (!root) return;
     root.dataset.planRevision = String(Number(root.dataset.planRevision || 0) + 1);
     delete root.dataset.planCouponStamp;
+    delete root.selectedPlanContext;
     const result = root.querySelector(".dltracker-planner-result");
     if (result?.childNodes.length) {
       result.replaceChildren();
@@ -15025,13 +15074,14 @@
     refreshSelectedPlanner(root);
   }
 
-  function renderSelectedPlanResults(container, calculation, products) {
+  function renderSelectedPlanResults(container, calculation, products, context = null) {
     container.replaceChildren();
     const plans = calculation.orderPlans?.length ? calculation.orderPlans
       : [calculation.currentPlan || { total: calculation.singleQuote.total, orders: [calculation.singleQuote] }];
     const cnyRate = currencyRateFromProducts(products);
     const money = (value) => cartLocalizedMoney(value, cnyRate);
     const limitations = calculation.limitations || [];
+    const byId = new Map(products.map((product) => [String(product.id).toUpperCase(), product]));
     const intro = document.createElement("p");
     intro.className = "dltracker-planner-result-summary";
     intro.textContent = `${calculation.exact && !limitations.length ? "所选作品最低总价" : "按已确认规则找到的方案"} ${money(calculation.currentBestTotal)} · ${products.length} 件`;
@@ -15042,6 +15092,12 @@
       comparison.textContent = `单笔合法方案 ${money(calculation.singleQuote.total)}；推荐方案少付 ${money(Math.max(0, calculation.singleQuote.total - calculation.currentBestTotal))}。`;
       container.appendChild(comparison);
     }
+    const recommendedOrders = plans[0]?.orders || [];
+    const couponSavings = recommendedOrders.reduce((sum, order) => sum + Math.max(0, order.discount || 0), 0);
+    const advice = document.createElement("p");
+    advice.className = "dltracker-selected-purchase-advice";
+    advice.textContent = `用券共省 ${toYen(couponSavings)}；下列券后金额为本单分摊，不能视作独立单买价。`;
+    container.appendChild(advice);
     const seen = new Set();
     plans.forEach((plan, planIndex) => {
       const signature = JSON.stringify(plan.orders.map((order) => [order.couponId, order.lines.map((line) => line.id).sort()]).sort());
@@ -15054,6 +15110,7 @@
       const extra = plan.total - calculation.currentBestTotal;
       heading.textContent = `${planIndex === 0 ? "推荐方案" : "少分单备选"} · ${plan.orders.length} 单 · ${money(plan.total)}${extra > 0 ? `（多付 ${money(extra)}）` : ""}`;
       group.appendChild(heading);
+      const finalPrices = recommendationFinalPriceMap({ currentPlan: plan });
       plan.orders.forEach((order, index) => {
         const card = document.createElement("section");
         card.className = "dltracker-planner-order";
@@ -15061,10 +15118,11 @@
         title.textContent = `第 ${index + 1} 单 · ${order.couponName || "不使用优惠券"}`;
         card.appendChild(title);
         const list = document.createElement("ul");
+        list.className = "dltracker-selected-product-list";
         for (const line of order.lines) {
-          const row = document.createElement("li");
-          row.textContent = `${line.title || line.id}（${line.id}） · ${money(line.price)}${line.dealApplied ? " · 参加平台活动" : ""}`;
-          list.appendChild(row);
+          const product = byId.get(String(line.id).toUpperCase()) || { id: line.id, title: line.title, price: line.price };
+          appendSelectedPlannerProduct(list, product, line,
+            finalPrices.get(String(line.id).toUpperCase()) ?? line.price, money);
         }
         card.appendChild(list);
         const coupon = calculation.plannerCoupons?.find((entry) => entry.id === order.couponId);
@@ -15095,6 +15153,132 @@
     note.className = "dltracker-planner-muted";
     note.textContent = "按上述分组在官网分别结算；未选作品需暂时留在稍后再买。建议不会移动作品、套券或下单，最终金额以官网结算为准。";
     container.appendChild(note);
+    if (context?.later?.length) appendSelectedPlannerExtras(container, context);
+  }
+
+  function selectedPlannerContextIsCurrent(context) {
+    if (Number.isFinite(context.createdAt) && Date.now() - context.createdAt > 60000) return false;
+    const root = context.root;
+    if (root.selectedPlanContext !== context || context.accountKey !== currentAccountKey() ||
+      context.couponStamp !== selectedPlanCouponStamp() ||
+      context.revision !== (root.dataset.planRevision || "0")) return false;
+    try {
+      const current = selectedPlannerProducts(cartSnapshotFromRoot(document), context.ids);
+      return JSON.stringify(context.ids) === JSON.stringify(loadSelectedPlanIds()) &&
+        context.fingerprint === selectedPlanFingerprint(current);
+    } catch { return false; }
+  }
+
+  function appendSelectedPlannerExtras(container, context) {
+    const section = document.createElement("section");
+    section.className = "dltracker-selected-extras";
+    const heading = document.createElement("h3");
+    heading.textContent = "可选凑单建议";
+    const note = document.createElement("p");
+    note.className = "dltracker-planner-muted";
+    note.textContent = "额外作品不在上方已选方案中。可以比较加选后整单多付或少付多少，再决定是否加入本次选择。";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "dltracker-planner-secondary";
+    button.textContent = "比较稍后再买中的凑单方案";
+    const results = document.createElement("div");
+    results.className = "dltracker-selected-extra-results";
+    button.addEventListener("click", () => void calculateSelectedPlannerExtras(context, results, button));
+    section.append(heading, note, button, results);
+    container.appendChild(section);
+  }
+
+  async function calculateSelectedPlannerExtras(context, container, button) {
+    if (!selectedPlannerContextIsCurrent(context)) {
+      container.textContent = "方案已超过一分钟，或选品、价格、优惠券已变化，请重新计算已选作品方案。";
+      return;
+    }
+    button.disabled = true;
+    container.textContent = "正在比较凑单前后的完整付款金额…";
+    try {
+      // 有限候选搜索，避免大量稍后再买作品触发长时间组合计算；范围在结果中明示。
+      const seeds = context.later.slice(0, 40);
+      const metadata = await ensureProductMetadataBatches(seeds.map((product) => product.id), { maxAgeMs: 60000 });
+      const usable = seeds.map((item) => {
+        const product = metadata.get(item.id);
+        return product && product.onSale && product.priceKnown !== false && Number.isFinite(product.price)
+          ? { ...item, ...product, id: item.id } : null;
+      }).filter(Boolean);
+      const candidates = await prepareSelectedPlannerProducts(usable);
+      const alternativesBySelection = new Map();
+      for (const target of context.products) {
+        if (!selectedPlannerContextIsCurrent(context)) throw new Error("选品或优惠券已变化，请重新计算。");
+        const groups = await buildBundleRecommendations(context.products, candidates,
+          context.coupons, context.calculation.rules, target);
+        for (const group of groups) {
+          for (const alternative of group.alternatives || []) {
+            const key = alternative.added.map((item) => item.id).sort().join(",");
+            const existing = alternativesBySelection.get(key);
+            if (!existing || alternative.total < existing.total) alternativesBySelection.set(key, alternative);
+          }
+        }
+      }
+      if (!selectedPlannerContextIsCurrent(context)) throw new Error("选品或优惠券已变化，请重新计算。");
+      const alternatives = [...alternativesBySelection.values()].sort((a, b) =>
+        a.netAdditionalSpend - b.netAdditionalSpend || a.added.length - b.added.length).slice(0, 3);
+      container.replaceChildren();
+      const scope = document.createElement("p");
+      scope.className = "dltracker-planner-muted";
+      scope.textContent = `已比较稍后再买中前 ${seeds.length} 件，${seeds.length - usable.length} 件资料不全或停售未参与；每种优惠最多预筛 30 个组合。仅展示当前候选中较省的方案，尚未加选任何作品。`;
+      container.appendChild(scope);
+      if (!alternatives.length) {
+        const empty = document.createElement("p");
+        empty.textContent = "当前候选中没有找到已确认可行的凑单方案，可直接采用上方已选作品方案。";
+        container.appendChild(empty);
+      }
+      const cnyRate = currencyRateFromProducts(context.products);
+      const money = (value) => cartLocalizedMoney(value, cnyRate);
+      for (const alternative of alternatives) {
+        const card = document.createElement("section");
+        card.className = "dltracker-selected-extra-plan";
+        const heading = document.createElement("h4");
+        const difference = alternative.netAdditionalSpend;
+        heading.textContent = `加选 ${alternative.added.length} 件 · ${difference < 0
+          ? `整单少付 ${money(-difference)}` : difference > 0 ? `整单多付 ${money(difference)}` : "整单付款不变"}`;
+        const comparison = document.createElement("p");
+        comparison.className = "dltracker-selected-purchase-advice";
+        comparison.textContent = `不加选 ${money(alternative.baselineTotal)} → 包含额外作品 ${money(alternative.total)}`;
+        const list = document.createElement("ul");
+        list.className = "dltracker-selected-product-list";
+        const finalPrices = recommendationFinalPriceMap(alternative.calculation);
+        const orders = alternative.calculation.currentPlan?.orders || [alternative.calculation.singleQuote];
+        const lines = new Map(orders.flatMap((order) => order.lines.map((line) => [line.id, line])));
+        for (const product of alternative.added) {
+          const line = lines.get(product.id) || { price: product.price };
+          appendSelectedPlannerProduct(list, product, line, finalPrices.get(product.id) ?? line.price, money);
+        }
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = "查看加选后的完整分单";
+        const full = document.createElement("div");
+        renderSelectedPlanResults(full, alternative.calculation, [...context.products, ...alternative.added]);
+        details.append(summary, full);
+        const select = document.createElement("button");
+        select.type = "button";
+        select.className = "dltracker-planner-secondary";
+        select.textContent = `将这 ${alternative.added.length} 件加入本次选择`;
+        select.addEventListener("click", () => {
+          if (!selectedPlannerContextIsCurrent(context)) {
+            container.textContent = "方案已过时，请重新计算。";
+            return;
+          }
+          saveSelectedPlanIds([...context.ids, ...alternative.added.map((product) => product.id)]);
+          invalidateSelectedPlan(context.root, "已加入本次选择；购物车未移动作品，请重新计算。" );
+          refreshSelectedPlanner(context.root);
+        });
+        card.append(heading, comparison, list, details, select);
+        container.appendChild(card);
+      }
+    } catch (error) {
+      container.textContent = `凑单比较未完成：${error instanceof Error ? error.message : String(error)}。上方已选方案未加入额外作品。`;
+    } finally {
+      button.disabled = false;
+    }
   }
 
   async function calculateSelectedCartPlan(root) {
@@ -15112,19 +15296,20 @@
       const selected = selectedPlannerProducts(snapshot, ids);
       const startFingerprint = selectedPlanFingerprint(selected);
       const metadata = await ensureProductMetadataBatches(ids, { maxAgeMs: 60000 });
-      const products = selected.map((item) => {
+      const products = await prepareSelectedPlannerProducts(selected.map((item) => {
         const product = metadata.get(item.id);
         if (!product || product.priceKnown === false || !Number.isFinite(product.price) || product.price < 0) {
           throw new Error(`${item.id} 的官方价格或作品条件尚未读全，请稍后重试。`);
         }
         if (!product.onSale) throw new Error(`${item.id} 暂不可购买，请核对所选语言和译者商品。`);
-        return { ...item, ...product, id: item.id, title: item.title || product.title };
-      });
+        return { ...item, ...product, id: item.id, title: product.title || item.title };
+      }));
       const couponCache = loadDealCache().coupons;
       const stale = accountKey === "account-unresolved" || !couponCache.loaded || Date.now() - Number(couponCache.fetchedAt || 0) > 60000;
       const rawCoupons = await ensureDealCoupons(stale);
       const couponStamp = selectedPlanCouponStamp();
-      const calculation = await calculateCartPlans(products, groupDealCoupons(rawCoupons));
+      const coupons = groupDealCoupons(rawCoupons);
+      const calculation = await calculateCartPlans(products, coupons);
       if (calculation.blocked) {
         throw new Error((calculation.limitations || []).join("；") || "所选作品信息不完整，暂不能计算。");
       }
@@ -15135,7 +15320,11 @@
         startFingerprint !== selectedPlanFingerprint(freshSelected)) {
         throw new Error("计算期间选择或价格发生变化，请重新计算。");
       }
-      renderSelectedPlanResults(resultBox, calculation, products);
+      const context = { root, products, calculation, coupons, ids, accountKey, revision, createdAt: Date.now(),
+        couponStamp, fingerprint: startFingerprint,
+        later: (snapshot.later || []).filter((product) => !ids.includes(product.id)) };
+      root.selectedPlanContext = context;
+      renderSelectedPlanResults(resultBox, calculation, products, context);
       root.dataset.planCouponStamp = couponStamp;
     } catch (error) {
       resultBox.replaceChildren();
@@ -15352,6 +15541,7 @@
 
   function injectBuyLaterSortToggle() {
     if (!isCartPage(location.href)) return;
+    injectCartCouponDetailsToggle();
 
     const header = ensureBuyLaterSubtitleHost();
     if (!header?.host || !header.title) return;
@@ -15426,6 +15616,7 @@
 
       controls.appendChild(toggle);
       controls.appendChild(createLowestFirstToggle(() => void sortBuyLaterItems()));
+      controls.appendChild(createCouponDetailsToggle());
       controls.appendChild(modeWrap);
       controls.appendChild(filterWrap);
       if (header.isMobile) {
@@ -15608,7 +15799,14 @@
     );
   }
 
+  function historySortRank(record, currentPrice, product = null) {
+    if (!isSameLanguageHistoryRecord(record, product) ||
+      !Number.isFinite(safeNumber(record?.lowestPrice)) || !hasEffectiveDiscount(record)) return 2;
+    return isRecordNewLowest(record, currentPrice, product) ? 0 : 1;
+  }
+
   function isRecordNewLowest(record, currentPrice, product = null) {
+    if (!hasEffectiveDiscount(record)) return false;
     if (product?.priceKnown === false) return false;
     if (!isSameLanguageHistoryRecord(record, product)) return false;
     // 史低优先只比较当前已确认的平台日元价，不使用第三方旧现价或理论券后价。
@@ -15672,6 +15870,7 @@
       grouped.get(parent).push({
         node: owner,
         isNewLowest,
+        historyRank: historySortRank(record, insight?.product?.price, insight?.product),
         reachRank,
         hypotheticalPrice,
         platformDiscountExpiry,
@@ -15700,11 +15899,11 @@
     ].filter(Boolean);
 
     for (const target of candidates) {
-      const cleaned = (target.textContent || "").replace(/,/g, "");
+      const cleaned = nativePriceText(target);
       // 仅采集日元价格；RMB 等本地化货币不写入 currentPrice，避免与日元史低混比
       if (/rmb|usd|eur/i.test(cleaned)) continue;
-      const matched = cleaned.match(/(\d{1,8}(?:\.\d{1,2})?)\s*(円|jpy)/i);
-      if (matched) return Number(matched[1]);
+      const price = lastYenPriceFromText(cleaned);
+      if (Number.isFinite(price)) return price;
     }
 
     return undefined;
@@ -16386,177 +16585,30 @@
   }
 
   function renderPriceCard(record, host) {
-    if (isCartPage(location.href) && host?.classList?.contains("dltracker-cart-host")) {
-      if (record?.rjCode) {
-        const id = String(record.rjCode).toUpperCase();
-        browseRecordById.set(id, record);
-        renderCartDealLayout(host, record, dealInsightById.get(id));
-      } else {
-        host.textContent = "史低获取失败";
-      }
+    if (!host) return;
+    const key = String(record?.rjCode || "").toUpperCase();
+    if (key) browseRecordById.set(key, record);
+    const insight = dealInsightById.get(key);
+    if (isCartPage(location.href) && host.classList.contains("dltracker-cart-host")) {
+      renderCartDealLayout(host, record || { rjCode: key }, insight);
       return;
     }
-    if (record?.rjCode) {
-      browseRecordById.set(String(record.rjCode).toUpperCase(), record);
-    }
-    const existed = host.querySelector(`.${UI_CLASSNAME}`);
-    if (existed) existed.remove();
-
-    const card = document.createElement("div");
-    card.className = UI_CLASSNAME;
-    if (record?.rjCode) card.dataset.productId = record.rjCode;
-    if (typeof record?.lowestPrice === "number") {
-      card.dataset.lowestPrice = String(record.lowestPrice);
-    }
-    const isProductDetailPage = isProductPage(location.href);
-    if (isProductDetailPage) {
-      card.classList.add("dltracker-product-wide");
-    }
-    if (
-      isFavoritePage(location.href) &&
-      !isTouchPath(location.href) &&
-      !isNarrowViewport()
-    ) {
-      card.classList.add("dltracker-wishlist-inline");
-    }
-    if (
-      isCartPage(location.href) &&
-      !isTouchPath(location.href) &&
-      !isNarrowViewport()
-    ) {
-      card.classList.add("dltracker-cart-inline");
-    }
-
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "dltracker-chip dltracker-history-chip";
-    chip.title = "查看打折记录";
-    chip.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      void openSaleHistoryDialog(record?.rjCode, record,
-        dealInsightById.get(String(record?.rjCode || "").toUpperCase())?.product);
-    });
-
-    if (!record) {
-      chip.classList.add("dltracker-error");
-      chip.textContent = "史低获取失败";
-      card.appendChild(chip);
-      host.appendChild(card);
-      return;
-    }
-
-    const currentProduct = dealInsightById.get(String(record.rjCode || "").toUpperCase())?.product;
-    const compareCurrent = safeNumber(currentProduct?.price) ?? safeNumber(record.currentPrice);
-    const isAtLowest = isRecordNewLowest(record, compareCurrent, currentProduct);
-
-    const text = document.createElement("span");
-    text.className = "dltracker-chip-text";
-    const discounted = hasEffectiveDiscount(record);
-    chip.classList.add(
-      discounted
-        ? isAtLowest
-          ? "dltracker-chip-hot"
-          : "dltracker-chip-normal"
-        : "dltracker-chip-current",
-    );
-    const chipInsight = record?.rjCode
-      ? dealInsightById.get(String(record.rjCode).toUpperCase())
-      : null;
-    text.textContent = historyChipLabel(
-      record,
-      currencyRateFromProducts([chipInsight?.product]),
-      compareCurrent,
-      currentProduct,
-    );
-    chip.appendChild(text);
-
-    const isCartContext = isCartPage(location.href);
-    const isMobileCartContext =
-      isCartContext && (isTouchPath(location.href) || isNarrowViewport());
-    const derivedDiscountRate =
-      typeof record.discountRate === "number"
-        ? record.discountRate
-        : typeof record.regularPrice === "number" &&
-            typeof record.lowestPrice === "number" &&
-            record.regularPrice > 0
-          ? (1 - record.lowestPrice / record.regularPrice) * 100
-          : undefined;
-    const showOffBadge = discounted;
-    if (
-      showOffBadge &&
-      typeof derivedDiscountRate === "number" &&
-      derivedDiscountRate > 0
-    ) {
-      const offBadge = document.createElement("span");
-      offBadge.className = "dltracker-off-badge";
-      offBadge.textContent = `${Math.round(derivedDiscountRate)}OFF`;
-      chip.appendChild(offBadge);
-    }
-
-    card.appendChild(chip);
-    const insight = chipInsight;
-    if (insight?.bestReach?.totalRate > 0) {
-      const reachBadge = createBestReachBadge(insight, record.lowestPrice);
-      card.appendChild(reachBadge);
-      if (insight.singleBuyOptimal) card.appendChild(createSingleBuyBadge());
-    }
-    if (discounted) {
-      const button = document.createElement("a");
-      button.className = "dltracker-btn";
-      button.textContent = "查看价格趋势";
-      button.href = record.dlwatcherUrl;
-      button.target = "_blank";
-      button.rel = "noopener noreferrer";
-      button.addEventListener("click", (event) => event.stopPropagation());
-      card.appendChild(button);
-    }
-    host.appendChild(card);
+    host.querySelector(`.${UI_CLASSNAME}`)?.remove();
+    host.appendChild(createCompactPriceTags(record, insight));
   }
 
   function renderLoadingCard(host) {
-    if (isCartPage(location.href) && host?.classList?.contains("dltracker-cart-host")) {
-      const loading = document.createElement("div");
-      loading.className = `${UI_CLASSNAME} dltracker-cart-layout dltracker-cart-layout-loading`;
-      const grid = document.createElement("div");
-      grid.className = "dltracker-cart-deal-grid";
-      [
-        ["本次", "dltracker-cart-reach"],
-        ["史低", "dltracker-cart-history"],
-        ["平台", "dltracker-cart-platform"],
-      ].forEach(([label, className]) => {
-        grid.appendChild(createCartDealPriceFrame({
-          className,
-          label,
-          price: "价格读取中",
-          rate: null,
-        }));
-      });
-      for (const [label, className] of [
-        ["价格读取中", "dltracker-cart-status is-loading"],
-        ["价格趋势", "dltracker-cart-trend"],
-      ]) {
-        const frame = document.createElement("span");
-        frame.className = `dltracker-cart-deal-frame ${className}`;
-        frame.textContent = label;
-        grid.appendChild(frame);
+    if (!host) return;
+    const owner = host.dltrackerPriceOwner;
+    if (isCartPage(location.href) && host.classList.contains("dltracker-cart-host") && owner) {
+      const priceHost = ensureCartPriceRenderHost(owner);
+      if (!priceHost.querySelector(".dltracker-compact-prices")) {
+        priceHost.replaceChildren(createCompactPriceTags(null, null, { loading: true }));
       }
-      loading.appendChild(grid);
-      host.replaceChildren(loading);
       return;
     }
-    const existed = host.querySelector(`.${UI_CLASSNAME}`);
-    if (existed) existed.remove();
-
-    const card = document.createElement("div");
-    card.className = UI_CLASSNAME;
-
-    const chip = document.createElement("span");
-    chip.className = "dltracker-chip";
-    chip.textContent = "史低获取中...";
-
-    card.appendChild(chip);
-    host.appendChild(card);
+    host.querySelector(`.${UI_CLASSNAME}`)?.remove();
+    host.appendChild(createCompactPriceTags(null, null, { loading: true }));
   }
 
   async function enhanceProductPage() {
@@ -16933,6 +16985,9 @@
       ".dltracker-mobile-product-host",
       ".dltracker-wishlist-host",
       ".dltracker-cart-host",
+      ".dltracker-cart-price-host",
+      ".dltracker-browse-price-host",
+      ".dltracker-cart-display-controls",
       ".dltracker-language-entry-cart",
       ".dltracker-account-reminders",
       ".dltracker-account-fab",
@@ -18722,6 +18777,73 @@ a.dltracker-browse-analysis-frame {
   box-sizing: border-box;
 }
 
+.dltracker-cart-price-host,
+.dltracker-browse-price-host {
+  min-width: 0;
+  max-width: 100%;
+  margin: 6px 0 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+.${UI_CLASSNAME}.dltracker-compact-prices {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.${UI_CLASSNAME}.dltracker-compact-prices .dltracker-chip,
+.${UI_CLASSNAME}.dltracker-compact-prices .dltracker-btn {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  justify-content: center;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  text-align: center;
+  text-decoration: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.${UI_CLASSNAME}.dltracker-compact-prices .dltracker-history-chip {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.${UI_CLASSNAME}.dltracker-compact-prices .dltracker-chip-current { background: #4c6379; }
+.${UI_CLASSNAME}.dltracker-compact-prices .dltracker-chip-normal { background: #2f7e49; }
+.${UI_CLASSNAME}.dltracker-compact-prices .dltracker-compact-trend { background: #2463eb; }
+.${UI_CLASSNAME}.dltracker-compact-prices .dltracker-off-badge { font-size: 11px; }
+
+.dltracker-cart-layout:empty,
+.dltracker-browse-analysis:empty { display: none; }
+
+.dltracker-coupon-details-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.dltracker-cart-display-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
 .${UI_CLASSNAME} .dltracker-error {
   background: #cb2f2f;
 }
@@ -19262,6 +19384,143 @@ a.dltracker-cart-deal-frame:focus-visible {
 .dltracker-selected-summary {
   margin: 0 0 8px;
   font-weight: 700;
+}
+
+.dltracker-planner-order .dltracker-selected-product-list,
+.dltracker-selected-product-list {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dltracker-selected-product {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 0;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.dltracker-selected-product:last-child {
+  border-bottom: 0;
+}
+
+.dltracker-selected-artwork {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 96px;
+  height: 76px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #e9edf1;
+  color: #718096;
+  text-decoration: none;
+}
+
+.dltracker-selected-artwork img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.dltracker-selected-cover-placeholder {
+  font-size: 11px;
+  text-align: center;
+}
+
+.dltracker-selected-product-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dltracker-selected-product-title {
+  display: block;
+  color: #234e82;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  text-decoration: none;
+}
+
+.dltracker-selected-product-title:hover {
+  text-decoration: underline;
+}
+
+.dltracker-selected-product-meta,
+.dltracker-selected-product-facts {
+  margin: 5px 0;
+  color: #526172;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.dltracker-selected-product-price {
+  margin: 6px 0;
+  color: #22543d;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.dltracker-selected-product-details {
+  margin-top: 4px;
+  color: #6a7581;
+  font-size: 10px;
+}
+
+.dltracker-selected-product-details > summary,
+.dltracker-selected-extra-plan > details > summary {
+  cursor: pointer;
+}
+
+.dltracker-selected-purchase-advice {
+  color: #425466;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.dltracker-selected-extras {
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid #cad4df;
+}
+
+.dltracker-selected-extras > h3,
+.dltracker-selected-extra-plan > h4 {
+  margin: 8px 0;
+  font-size: 14px;
+}
+
+.dltracker-selected-extra-plan {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #d6dee6;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.dltracker-selected-extra-plan > button {
+  margin-top: 12px;
+}
+
+@media (max-width: 480px) {
+  .dltracker-selected-product {
+    grid-template-columns: 64px minmax(0, 1fr);
+    gap: 9px;
+  }
+  .dltracker-selected-artwork {
+    width: 64px;
+    height: 54px;
+  }
+  .dltracker-selected-product-title {
+    font-size: 13px;
+  }
+  .dltracker-selected-extra-plan {
+    padding: 8px;
+  }
 }
 
 .dltracker-planner-result:empty {

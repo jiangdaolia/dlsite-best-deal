@@ -41,6 +41,7 @@ ${fn("recommendationCouponRateAtPrice")}
 ${fn("recommendationCandidatePricing")}
 ${fn("sortRecommendationCandidates")}
 ${fn("safeNumber")}
+${fn("hasEffectiveDiscount")}
 ${fn("isSameLanguageHistoryRecord")}
 ${fn("isRecordNewLowest")}
 ${fn("calculationUsesCoupon")}

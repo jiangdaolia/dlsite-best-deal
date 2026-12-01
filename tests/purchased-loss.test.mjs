@@ -67,6 +67,7 @@ const coreSource = () =>
     functionSource("purchasedWorkTypeLabel"),
     functionSource("purchasedWorkTypeOf"),
     functionSource("purchasedMobileList"),
+    functionSource("nativePriceText"),
     functionSource("purchasedMobilePriceText"),
     functionSource("purchasedMobileWorkType"),
     functionSource("purchasedMobileRows"),

@@ -156,7 +156,7 @@ test("真实快照沿用实际译者 SKU，助手筛选不丢选品，原站移�
   };
   vm.runInNewContext([
     "cartSkuFromSignals", "concreteCartProductId", "extractRjCodeFromCartItem",
-    "isHiddenOrRemovedCartItem", "cartProductsFromRoot", "cartSnapshotFromRoot",
+    "isHiddenOrRemovedCartItem", "nativePriceText", "cartProductsFromRoot", "cartSnapshotFromRoot",
     "normalizeSelectedPlanIds", "selectedPlannerProducts",
   ].map(functionSource).join("\n") + `
     globalThis.snapshot = cartSnapshotFromRoot;

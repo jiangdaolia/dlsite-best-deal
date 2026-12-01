@@ -11,7 +11,7 @@ function fn(name) {
 }
 function load(names, globals = {}) {
   const sandbox = { ...globals };
-  vm.runInNewContext(`${[...new Set(["safeNumber", "dealNumber", "toYen", "isSameLanguageHistoryRecord", ...names])].map(fn).join("\n")}
+  vm.runInNewContext(`${[...new Set(["safeNumber", "dealNumber", "toYen", "hasEffectiveDiscount", "isSameLanguageHistoryRecord", ...names])].map(fn).join("\n")}
     globalThis.api = { ${names.join(",")} };`, sandbox);
   return sandbox.api;
 }
@@ -58,8 +58,9 @@ test("史低优先以平台价判断，与排序方式正交且关闭可恢复�
     "compareDealSortEntries", "isRecordNewLowest",
   ]);
   assert.equal(atLow({ lowestPrice: 500, dlwatcherCurrentPrice: 500 }, 700), false);
-  assert.equal(atLow({ lowestPrice: 500 }, 500), true);
-  assert.equal(atLow({ lowestPrice: 500 }, 400), true);
+  assert.equal(atLow({ lowestPrice: 500, regularPrice: 1000 }, 500), true);
+  assert.equal(atLow({ lowestPrice: 500, regularPrice: 1000 }, 400), true);
+  assert.equal(atLow({ lowestPrice: 500, regularPrice: 500, discountRate: 0 }, 500), false);
   assert.equal(atLow({ lowestPrice: 500, dlwatcherCurrentPrice: 500 }), false);
   assert.equal(atLow({}, 500), false);
   assert.equal(atLow({ lowestPrice: 500 }, 0, { priceKnown: false }), false);
@@ -131,7 +132,7 @@ test("DOM现价变化时人民币仍使用同次接口价格对，中位数抵�
 });
 
 test("购物车DOM缺少日元价格与真实0円明确区分", () => {
-  const { cartCurrentPriceFromNode: read } = load(["cartCurrentPriceFromNode", "lastYenPriceFromText"], {
+  const { cartCurrentPriceFromNode: read } = load(["cartCurrentPriceFromNode", "lastYenPriceFromText", "nativePriceText"], {
     firstElementBySelectors: (_, node) => node.priceHost,
     UI_CLASSNAME: "tracker", DEAL_INSIGHT_CLASSNAME: "insight",
   });
@@ -158,7 +159,7 @@ test("详情页缺价回退不会伪造免费价格", () => {
   assert.equal(read("RJ123456").price, 0);
 });
 
-test("浏览卡和购物车实际渲染都将现价、单买价与条件价分开", () => {
+test("浏览卡和购物车只显示紧凑现价史低与趋势", () => {
   class Element {
     constructor(tag) {
       this.tagName = tag;
@@ -180,12 +181,14 @@ test("浏览卡和购物车实际渲染都将现价、单买价与条件价分�
     shouldStackBrowseAnalysis: () => false,
     browseAnalysisSignature: () => "fixture",
     compactCouponListLabel: () => "",
+    getCartOwnerItem: host => host,
+    isCouponDetailsEnabled: () => false,
     latestDealContext: { cartSnapshot: { active: [], later: [] } },
     appendCartCouponTable: () => {},
     appendCartActivityTable: () => {},
   };
   const api = load([
-    "historyPricePresentation", "purchasePricePresentation", "currencyRateFromProducts",
+    "historyPricePresentation", "purchasePricePresentation", "currencyRateFromProducts", "createCompactPriceTags",
     "cartLocalizedMoney", "cartFrameLocalizedMoney", "compactOff",
     "createBrowseAnalysisFrame", "createCartDealPriceFrame", "cartDealStatus", "cartDealStatusLabel",
     "renderBrowseCardAnalysis", "renderCartDealLayout",
@@ -195,18 +198,16 @@ test("浏览卡和购物车实际渲染都将现价、单买价与条件价分�
     bestReach: { price: 600, singlePrice: 800, conditional: true, saleRate: 50 },
     couponOptions: [], cartProducts: [],
   };
-  const record = { rjCode: "RJ123456", lowestPrice: 900, regularPrice: 1800 };
+  const record = { rjCode: "RJ123456", lowestPrice: 900, regularPrice: 1800, dlwatcherUrl: "https://dlwatcher.com/work/RJ123456" };
   const text = node => [node.textContent, ...node.children.map(text)].join(" ");
   for (const render of [api.renderBrowseCardAnalysis, api.renderCartDealLayout]) {
     const host = new Element("div");
     render(host, record, insight);
     const result = text(host);
-    assert.match(result, /现价\s+1,000円/);
-    assert.match(result, /距史低 \+100円/);
+    assert.match(result, /当前\s+1,000円/);
     assert.match(result, /史低\s+900円/);
-    assert.match(result, /单买可用\s+800円/);
-    assert.match(result, /凑单条件\s+600円起/);
-    assert.match(result, /需满足条件；非单买价/);
-    assert.doesNotMatch(result, /新史低/);
+    assert.match(result, /50OFF/);
+    assert.match(result, /查看价格趋势/);
+    assert.doesNotMatch(result, /单买|凑单|距史低|购买建议|本次/);
   }
 });

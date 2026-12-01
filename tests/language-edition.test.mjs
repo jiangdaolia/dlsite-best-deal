@@ -55,6 +55,7 @@ vm.runInNewContext(
   ${functionSource("boughtWorkTitleKey")}
   ${functionSource("sortLanguageComparisonRows")}
   ${functionSource("languageWinnerRows")}
+  ${functionSource("languageComparisonConclusion")}
   ${functionSource("translationChildrenFromMetadata")}
   globalThis.languageEditionCore = {
     normalizedLanguageCode,
@@ -72,6 +73,7 @@ vm.runInNewContext(
     languageEditionsFromDocument,
     sortLanguageComparisonRows,
     languageWinnerRows,
+    languageComparisonConclusion,
     translationChildrenFromMetadata,
   };`,
   sandbox,
@@ -92,6 +94,7 @@ const {
   languageEditionsFromDocument,
   sortLanguageComparisonRows,
   languageWinnerRows,
+  languageComparisonConclusion,
   translationChildrenFromMetadata,
 } = sandbox.languageEditionCore;
 
@@ -431,7 +434,7 @@ test("语言按钮只同步原生尺寸，flex换行横坐标变化不会反馈�
   assert.equal(disconnected, true);
 });
 
-test("语言报价跟随实际译者 SKU，史低请求仍使用同语言父编号", async () => {
+test("语言现价只用实际译者 SKU 平台价，不读取优惠券，史低仍用同语言父编号", async () => {
   const parent = { id: "RJ01248672", siteId: "girls", price: 999, onSale: false,
     translationInfo: { is_parent: true, lang: "CHI_HANS", original_workno: "RJ01238095", child_worknos: ["RJ01248673", "RJ01252880"] } };
   const children = [
@@ -446,32 +449,54 @@ test("语言报价跟随实际译者 SKU，史低请求仍使用同语言父编�
     ensureProductMetadataBatches: async (ids) => new Map(ids.map((id) => [id, products.get(id)]).filter(([, entry]) => entry)),
     cartStateIdSets: () => ({ active: new Set(), later: new Set(), bought: new Set() }),
     currentTranslationSelection: () => "",
-    latestDealContext: { coupons: [], cartSnapshot: { active: [] } },
-    buildInsight: async (product) => { quoteIds.push(product.id); return { bestReach: { singlePrice: product.price, price: product.price - 100 } }; },
-    calculateHypotheticalPrice: (product, bestReach) => bestReach.price,
+    latestDealContext: { get coupons() { throw new Error("language prices must not read coupons"); } },
+    buildInsight: async (product) => { quoteIds.push(product.id); throw new Error("language prices must not calculate coupons"); },
+    calculateHypotheticalPrice: () => { throw new Error("language prices must not use theoretical prices"); },
     buildOrUpdateRecord: async (request) => { historyIds.push(request.rjCode); return { rjCode: request.rjCode, lowestPrice: 300 }; },
   };
   vm.runInNewContext(`${functionSource("firstMatchingId")}
     ${functionSource("translationChildrenFromMetadata")}
+    ${functionSource("isSameLanguageHistoryRecord")}
     ${functionSource("buildLanguageComparisonRows")}
     globalThis.buildRows = buildLanguageComparisonRows;`, scope);
   const state = { sourceId: parent.id, selectedByParent: { [parent.id]: children[0].id }, family: {
     editions: [{ parentId: parent.id, lang: "CHI_HANS", displayOrder: 0 }],
   } };
   let [row] = await scope.buildRows(state);
-  assert.equal(row.theoreticalPrice, 480, "single price, not conditional price or parent price");
+  assert.equal(row.currentPrice, 480, "actual child platform price, not a coupon or parent price");
   assert.equal(row.stopped, false, "off-sale parent with purchasable child remains purchasable");
   assert.equal(row.quoteProduct.id, children[0].id);
   state.selectedByParent[parent.id] = children[1].id;
   [row] = await scope.buildRows(state);
-  assert.equal(row.theoreticalPrice, 620);
+  assert.equal(row.currentPrice, 620);
   delete state.selectedByParent[parent.id];
   [row] = await scope.buildRows(state);
   assert.equal(row.quoteProduct, null);
-  assert.equal(row.theoreticalPrice, Infinity);
+  assert.equal(row.currentPrice, Infinity);
   assert.equal(languageWinnerRows([row]).length, 0);
-  assert.deepEqual(quoteIds, [children[0].id, children[1].id]);
+  assert.deepEqual(quoteIds, []);
   assert.deepEqual(historyIds, [parent.id, parent.id, parent.id]);
+  state.selectedByParent[parent.id] = children[1].id;
+  children[1].priceKnown = false;
+  [row] = await scope.buildRows(state);
+  assert.match(row.error, /平台价格未取得/);
+  assert.equal(languageWinnerRows([row]).length, 0);
+  children[1].priceKnown = true;
+  children[1].price = 0;
+  [row] = await scope.buildRows(state);
+  assert.equal(row.currentPrice, 0, "confirmed free platform prices remain valid");
+  assert.equal(languageWinnerRows([row]).length, 1);
+  scope.buildOrUpdateRecord = async () => ({
+    rjCode: parent.id, sourceRjCode: "RJ01238095", lowestPrice: 100, regularPrice: 1000,
+  });
+  [row] = await scope.buildRows(state);
+  assert.equal(row.record.lowestPrice, undefined, "legacy Japanese-original history must not be used for the translated edition");
+  assert.equal(row.currentPrice, 0, "rejecting a history cache must not remove a valid child platform quote");
+  scope.buildOrUpdateRecord = async () => ({
+    rjCode: parent.id, sourceRjCode: parent.id, lowestPrice: 300, regularPrice: 1000,
+  });
+  [row] = await scope.buildRows(state);
+  assert.equal(row.record.lowestPrice, 300, "same-language parent history remains available");
 });
 
 test("官方账号状态按 status 区分立即购买与稍后再买", () => {
@@ -523,18 +548,59 @@ test("购物车操作优先识别实际翻译 SKU，不把语言母作品当成�
   }), "RJ01089295");
 });
 
-test("当前语言固定第一行，最优惠按理论日元价允许并列", () => {
+test("当前语言固定第一行，排序与最低标记只看平台现价，忽略可反转排名的券后价", () => {
   const rows = [
-    { parentId: "RJ00000001", current: false, theoreticalPrice: 120, displayOrder: 1, stopped: false },
-    { parentId: "RJ00000002", current: true, theoreticalPrice: 200, displayOrder: 5, stopped: false },
-    { parentId: "RJ00000003", current: false, theoreticalPrice: 120, displayOrder: 3, stopped: false },
+    { parentId: "RJ00000001", language: "简体中文", current: false, currentPrice: 120, theoreticalPrice: 100, displayOrder: 1, stopped: false },
+    { parentId: "RJ00000002", language: "日语", current: true, currentPrice: 200, theoreticalPrice: 1, displayOrder: 5, stopped: false },
+    { parentId: "RJ00000003", language: "英语", current: false, currentPrice: 120, theoreticalPrice: 50, displayOrder: 3, stopped: false },
+    { parentId: "RJ00000004", language: "韩语", current: false, currentPrice: 150, theoreticalPrice: 0, displayOrder: 0, stopped: false },
   ];
   const sorted = sortLanguageComparisonRows(rows);
-  assert.equal(sorted[0].parentId, "RJ00000002");
+  assert.deepEqual(Array.from(sorted, (row) => row.parentId), ["RJ00000002", "RJ00000001", "RJ00000003", "RJ00000004"]);
   assert.deepEqual(
     JSON.parse(JSON.stringify(languageWinnerRows(rows).map((row) => row.parentId))),
     ["RJ00000001", "RJ00000003"],
   );
+  sandbox.cartLocalizedMoney = (value) => `${value}円`;
+  assert.equal(languageComparisonConclusion(rows), "简体中文版本平台现价更低，比当前便宜80円");
+  rows[1].currentPrice = 120;
+  assert.match(languageComparisonConclusion(rows), /平台现价并列最低/);
+});
+
+test("语言折扣格只比较平台现价折扣和同语言史低折扣，忽略叠券路径", () => {
+  const scope = {
+    dealNumber: sandbox.dealNumber,
+    compactOff: (rate) => `${Math.round(rate)}OFF`,
+    document: {
+      createElement: () => ({ textContent: "" }),
+      createTextNode: (textContent) => ({ textContent }),
+    },
+  };
+  vm.runInNewContext(`${functionSource("isSameLanguageHistoryRecord")}\n${functionSource("appendLanguageDiscountCell")}\nglobalThis.appendDiscounts = appendLanguageDiscountCell;`, scope);
+  const row = {
+    currentPrice: 480,
+    theoreticalPrice: 120,
+    quoteProduct: { price: 480, officialPrice: 1200 },
+    product: { officialPrice: 4000 },
+    insight: { bestReach: { saleRate: 99, totalRate: 90, singlePrice: 120 } },
+    record: { lowestPrice: 300, regularPrice: 1000 },
+  };
+  const children = [];
+  scope.appendDiscounts(row, { appendChild: (node) => children.push(node) });
+  assert.equal(children.map((node) => node.textContent).join(""), "60OFF/70OFF");
+  assert.equal(children[0].className, undefined);
+  assert.equal(children[2].className, "dltracker-language-best-rate");
+  row.product = { id: "RJ01248672", translationInfo: { original_workno: "RJ01238095", is_parent: true } };
+  row.record = { rjCode: "RJ01248672", sourceRjCode: "RJ01238095", lowestPrice: 100, regularPrice: 1000 };
+  const stale = [];
+  scope.appendDiscounts(row, { appendChild: (node) => stale.push(node) });
+  assert.equal(stale.map((node) => node.textContent).join(""), "60OFF/暂无", "rendering an existing row also rejects cross-language cached history");
+  row.record.lowestPrice = undefined;
+  row.currentPrice = Infinity;
+  const missing = [];
+  scope.appendDiscounts(row, { appendChild: (node) => missing.push(node) });
+  assert.equal(missing.map((node) => node.textContent).join(""), "—/暂无");
+  assert.doesNotMatch(functionSource("renderLanguageComparisonDialog"), /openReachDialog|row\.insight|row\.theoreticalPrice/);
 });
 
 test("RJ01684785这类残留失效译者SKU时保留已取得的在售译者", () => {
@@ -690,7 +756,7 @@ test("商品缓存自身过大导致写入配额超限时持续裁剪直至可�
 });
 
 test("语言比较使用七列表、账号冷却与官方单件购物车请求", () => {
-  assert.match(source, /"语言", "作品", "日元 \/ 约人民币", "现在\/平台\/史低", "备注", "看详情", "购物车"/);
+  assert.match(source, /"语言", "作品", "现价（日元 \/ 约人民币）", "现价折扣 \/ 史低折扣", "备注", "看详情", "购物车"/);
   assert.match(source, /ACCOUNT_REFRESH_COOLDOWN_MS = 60 \* 1000/);
   assert.match(source, /ACCOUNT_METADATA_BATCH_SIZE = 40/);
   assert.match(source, /ACCOUNT_METADATA_BATCH_PAUSE_MS = 10 \* 1000/);

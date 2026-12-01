@@ -21,7 +21,13 @@ function harness(overrides = {}) {
   const state = { quoteCalls: [], couponReads: [], rendered: null, refreshes: 0 };
   const fetchedAt = Date.now() - 120000;
   const sandbox = {
-    console, Date, Map, Set,
+    console, Date, Map, Set, URL,
+    location: { origin: "https://www.dlsite.com" },
+    dealPlainText: (value) => String(value || "").trim(),
+    languageDetailUrl: (id, child) => `https://www.dlsite.com/maniax/work/=/product_id/${id}.html${child ? `?translation=${child}` : ""}`,
+    languageDisplayName: (value) => value,
+    getPriceRecord: async () => null,
+    isSameLanguageHistoryRecord: () => true,
     currentAccountKey: () => "account-example",
     quickHash: (value) => value,
     sessionStorage: { getItem: (key) => values.get(key), setItem: (key, value) => values.set(key, value) },
