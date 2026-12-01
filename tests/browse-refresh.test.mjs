@@ -501,7 +501,7 @@ test("购物车底部推荐卡显示分析但不作为购物车作品", () => {
   assert.doesNotMatch(functionSource("cartProductsFromRoot"), /cartRecommendation/);
 });
 
-test("普通作品卡在标签后使用三框和简洁优惠行", () => {
+test("普通作品卡显示现价史低并将单买优惠与凑单条件分开", () => {
   const hostSource = functionSource("ensureBrowseAnalysisHost");
   const renderSource = functionSource("renderBrowseCardAnalysis");
   const frameSource = functionSource("createBrowseAnalysisFrame");
@@ -510,10 +510,12 @@ test("普通作品卡在标签后使用三框和简洁优惠行", () => {
   assert.match(functionSource("findBrowseTagAnchor"), /\.work_labels/);
   assert.match(hostSource, /anchor\.insertAdjacentElement\("afterend", host\)/);
   assert.match(hostSource, /parent\.appendChild\(host\)/);
-  assert.match(renderSource, /label: "本次"/);
+  assert.match(renderSource, /label: "现价"/);
+  assert.match(renderSource, /label: "单买可用"/);
+  assert.match(renderSource, /label: "凑单条件"/);
   assert.match(renderSource, /label: "史低"/);
   assert.match(renderSource, /label: "趋势"/);
-  assert.match(renderSource, /cartLocalizedMoney\(reachPrice, cnyRate\)/);
+  assert.match(renderSource, /cartLocalizedMoney\(prices\.current, cnyRate\)/);
   assert.match(renderSource, /cartLocalizedMoney\(lowestPrice, cnyRate\)/);
   assert.match(renderSource, /dltracker-browse-analysis-amount/);
   assert.match(renderSource, /可用优惠券：/);
@@ -528,7 +530,7 @@ test("普通作品卡在标签后使用三框和简洁优惠行", () => {
   assert.match(frameSource, /dltracker-browse-analysis-frame/);
   assert.match(
     source,
-    /\.dltracker-browse-analysis-grid \{[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\) max-content/,
+    /\.dltracker-browse-analysis-grid \{[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/,
   );
   assert.match(
     source,
@@ -544,10 +546,10 @@ test("普通作品卡在标签后使用三框和简洁优惠行", () => {
   assert.match(hostLayoutRule, /align-self: stretch/);
   assert.doesNotMatch(hostLayoutRule, /margin-(?:left|right)/);
   assert.doesNotMatch(hostLayoutRule, /padding-(?:left|right)/);
-  assert.match(source, /\.dltracker-browse-analysis-amount \{\s*display: none/);
+  assert.match(source, /\.dltracker-browse-analysis-amount \{\s*display: inline/);
   assert.match(
     source,
-    /@container \(min-width: 320px\) \{\s*\.dltracker-browse-analysis-amount \{\s*display: inline/,
+    /@container \(max-width: 239px\) \{\s*\.dltracker-browse-analysis-grid \{\s*grid-template-columns: minmax\(0, 1fr\)/,
   );
   assert.match(
     source,

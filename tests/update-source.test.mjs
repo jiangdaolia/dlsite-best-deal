@@ -29,7 +29,7 @@ test("更新地址必须是会移动的地址，不能钉死版本 tag，也不�
   const updateUrl = headerOf("updateURL");
   const downloadUrl = headerOf("downloadURL");
   const expected =
-    "https://github.com/jiangdaolia/dlsite-best-deal/releases/latest/download/dl-price-tracker.user.js";
+    "https://github.com/Reyanna0o0/dlsite-best-deal/releases/latest/download/dl-price-tracker.user.js";
   assert.equal(updateUrl, expected);
   assert.equal(downloadUrl, expected);
   // 固定 tag（@v1.2.3）自我锁定；@main 分支引用缓存不刷新；@latest 返回旧文件。
@@ -53,7 +53,7 @@ test("自检提示的安装链接钉到具体版本，版本比较按数字逐�
   const sandbox = { console: { warn() {} } };
   vm.runInNewContext(
     `
-    const UPDATE_REPO = "jiangdaolia/dlsite-best-deal";
+    const UPDATE_REPO = "Reyanna0o0/dlsite-best-deal";
     ${functionSource("versionTuple")}
     ${functionSource("versionIsNewer")}
     ${functionSource("updateInstallUrl")}
@@ -72,7 +72,7 @@ test("自检提示的安装链接钉到具体版本，版本比较按数字逐�
   const url = sandbox.updateInstallUrl("0.6.92");
   assert.equal(
     url,
-    "https://cdn.jsdelivr.net/gh/jiangdaolia/dlsite-best-deal@v0.6.92/userscript/dl-price-tracker.user.js",
+    "https://cdn.jsdelivr.net/gh/Reyanna0o0/dlsite-best-deal@v0.6.92/userscript/dl-price-tracker.user.js",
   );
   assert.doesNotMatch(url, /@latest/);
 });

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         DLsite 最优买法 + 史低
 // @namespace    https://github.com/jiangdaolia/dlsite-best-deal
-// @version      0.6.106
+// @version      0.7.0
 // @description  在 DLsite 页面显示史低、折后日元价、优惠券与本次可到价格
 // @author       Syoius & Cassandra-fox; coupon insights maintained by jiangdaolia
 // @license      MIT
@@ -12,16 +12,16 @@
 // @connect      dlwatcher.com
 // @connect      data.jsdelivr.com
 // @connect      api.github.com
-// @homepageURL  https://github.com/jiangdaolia/dlsite-best-deal
-// @supportURL   https://github.com/jiangdaolia/dlsite-best-deal/issues
+// @homepageURL  https://github.com/Reyanna0o0/dlsite-best-deal
+// @supportURL   https://github.com/Reyanna0o0/dlsite-best-deal/issues
 // 更新地址必须是「会移动」的地址，不能钉死某个版本：
 // 之前写成 @v0.6.90 这种固定 tag，脚本里记的地址永远指向它自己，
 // 于是「检查更新」永远看到同一版本 → 表现为「油猴无法更新」。
 // 也不要用 jsDelivr 的 @latest：它的 tag 解析缓存很顽固，实测同一时刻
 // 能返回 0.6.87、0.6.90 等好几版之前的文件（2026-10-25）。这里用 GitHub
 // 官方的「最新 release 附件」永久地址，内容永远指向最新一版、没有任何解析缓存。
-// @updateURL    https://github.com/jiangdaolia/dlsite-best-deal/releases/latest/download/dl-price-tracker.user.js
-// @downloadURL  https://github.com/jiangdaolia/dlsite-best-deal/releases/latest/download/dl-price-tracker.user.js
+// @updateURL    https://github.com/Reyanna0o0/dlsite-best-deal/releases/latest/download/dl-price-tracker.user.js
+// @downloadURL  https://github.com/Reyanna0o0/dlsite-best-deal/releases/latest/download/dl-price-tracker.user.js
 // ==/UserScript==
 
 (function () {
@@ -31,7 +31,7 @@
   // derived from Cassandra-fox/dlTracker. See README and LICENSE for details.
 
   const APP_NAME = "DL Price Tracker";
-  const APP_VERSION = "0.6.106";
+  const APP_VERSION = "0.7.0";
   const saleHistoryRequests = new Map();
   const SALE_HISTORY_NOT_FOUND_TTL_MS = 10 * 60 * 1000;
 
@@ -62,6 +62,7 @@
   const BUY_LATER_SORT_MODE_PLATFORM_EXPIRY = "platform-expiry";
   const BROWSE_SORT_MODE_STORAGE_KEY = "dltracker-browse-sort-mode";
   const BROWSE_SORT_MODE_FAVORITE_STORAGE_KEY = "dltracker-browse-sort-mode-favorite";
+  const LOWEST_FIRST_STORAGE_KEY = "dltracker-lowest-first";
   const BROWSE_FILTER_STORAGE_KEY = "dltracker-browse-bundle-filter";
   const BROWSE_ACTIVITY_FILTER_STORAGE_KEY = "dltracker-browse-activity-filter";
   const BROWSE_COUPON_FILTER_STORAGE_KEY = "dltracker-browse-coupon-filter";
@@ -70,7 +71,7 @@
   const BROWSE_HIDE_CARTED_STORAGE_KEY = "dltracker-browse-hide-carted";
   const BROWSE_SORT_MODE_NATIVE = "native";
   const UPDATE_NOTICE_SEEN_VERSION_KEY = "dltracker-update-notice-seen-version";
-  const UPDATE_REPO = "jiangdaolia/dlsite-best-deal";
+  const UPDATE_REPO = "Reyanna0o0/dlsite-best-deal";
   const UPDATE_BANNER_CLASSNAME = "dltracker-update-banner";
   const UPDATE_CHECK_STORAGE_KEY = "dltracker-update-check-at";
   const UPDATE_DISMISSED_VERSION_KEY = "dltracker-update-dismissed-version";
@@ -93,11 +94,11 @@
   const DLSITE_COUPON_API_PATH = "/books/mypage/coupon/list/ajax";
   const DLSITE_PRODUCT_INFO_PATH = "/maniax/product/info/ajax";
   const PRODUCT_METADATA_TTL_MS = 30 * 60 * 1000;
-  const DEAL_CACHE_STORAGE_KEY = "dltracker-deal-insight-cache-v3";
+  const DEAL_CACHE_STORAGE_KEY = "dltracker-deal-insight-cache-v4";
   const CART_SNAPSHOT_STORAGE_KEY = "dltracker-cart-snapshot-v5";
   const ACCOUNT_INDEX_STORAGE_KEY = "dltracker-account-index-v1";
   const ACCOUNT_INDEX_LOCK_STORAGE_KEY = "dltracker-account-index-lock-v1";
-  const LANGUAGE_FAMILY_CACHE_STORAGE_KEY = "dltracker-language-family-cache-v1";
+  const LANGUAGE_FAMILY_CACHE_STORAGE_KEY = "dltracker-language-family-cache-v2";
   const LANGUAGE_DIALOG_RESTORE_STORAGE_KEY = "dltracker-language-dialog-restore-v1";
   const ACCOUNT_REFRESH_COOLDOWN_MS = 60 * 1000;
   const LANGUAGE_FAMILY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -114,6 +115,12 @@
   const MAX_PRODUCT_METADATA_BATCH = 100;
   const MAX_PRODUCT_METADATA_ENTRIES = 2000;
   const RELEASE_NOTES = {
+    "0.7.0": [
+      "修正满减金额与整单用券范围，当前单买价和需凑单条件分开展示",
+      "恢复独立史低优先开关，历史折扣使用历史原价，人民币折算标明约数",
+      "购物车和稍后再买支持多选，按官方优惠券生成合法分单方案与少分单备选",
+      "兼容新版语言选择结构，按实际译者商品比价，读取失败可重新尝试",
+    ],
     "0.6.106": [
       "修复简中等翻译作品点击史低返回404：译者购买子编号改查同语言作品父编号，弹窗明确标注两个编号，不借用日语原版历史",
       "真正未收录时显示暂无记录，不再提示稍后重试；缺失结果缓存10分钟，避免反复请求",
@@ -753,6 +760,7 @@
   let reachDialogScrollLock = null;
   let browseNativeSortPending = false;
   let browseSortModeRuntime = null;
+  const lowestFirstRuntime = new Map();
   let pendingCartAdd = null;
   let cartRefreshInFlight = null;
   let dealToastTimer = null;
@@ -1014,7 +1022,9 @@
         regularPrice,
         setPrice,
         setGroup: String(raw?.setGroup || "").trim(),
-        setMinCount: Math.max(2, plannerYen(raw?.setMinCount, 3)),
+        setMinCount: Math.max(1, plannerYen(raw?.setMinCount, 3)),
+        setAutomatic: raw?.setAutomatic === true,
+        setCouponCompatible: raw?.setCouponCompatible !== false,
         // 定额型活动：每 bundleSize 件合计 bundleTotal，余数按原价。
         bundleSize: bundleSize > 1 ? bundleSize : 0,
         bundleTotal: bundleTotal > 0 ? bundleTotal : 0,
@@ -1055,7 +1065,9 @@
         repeatable: raw?.repeatable === true,
         maxUses: raw?.repeatable === true
           ? Number.POSITIVE_INFINITY
-          : Math.max(1, plannerYen(raw?.maxUses, 1)),
+          : Math.max(0, plannerYen(raw?.maxUses, 1)),
+        requireAllEligible: raw?.requireAllEligible !== false,
+        bulkStackable: raw?.bulkStackable === true,
         eligibleIds,
       };
     });
@@ -1097,22 +1109,21 @@
         0,
       );
       // 组合价不得高于这一组原价合计，否则不该按活动价买。
-      const pool = Math.min(slotsRegular, bundles * bundleTotal);
+      const automatic = items[indexes[0]].setAutomatic;
+      const pool = automatic ? bundles * bundleTotal
+        : Math.min(slotsRegular, bundles * bundleTotal);
       if (!(pool > 0) || !(slotsRegular > 0)) continue;
       // 按原价比例分摊，低价作品不会被摊到高于自身价格，合计仍然精确。
       const shares = new Map();
       let leftover = pool;
       for (const index of slots) {
-        const share = Math.min(
-          items[index].regularPrice,
-          Math.floor(pool * items[index].regularPrice / slotsRegular),
-        );
+        const share = Math.floor(pool * items[index].regularPrice / slotsRegular);
         shares.set(index, share);
         leftover -= share;
       }
       for (const index of slots) {
         if (leftover <= 0) break;
-        const headroom = items[index].regularPrice - shares.get(index);
+        const headroom = automatic ? leftover : items[index].regularPrice - shares.get(index);
         const added = Math.min(headroom, leftover);
         if (added <= 0) continue;
         shares.set(index, shares.get(index) + added);
@@ -1134,6 +1145,8 @@
         )
       : [];
     if (coupon && !eligible.length) return null;
+    if (coupon && coupon.requireAllEligible && eligible.length !== selected.length) return null;
+    if (coupon && coupon.maxUses === 0) return null;
     if (coupon && eligible.length < coupon.minEligibleCount) return null;
 
     const targetSets = !coupon
@@ -1162,10 +1175,10 @@
         const dealApplied = Boolean(
           item.setGroup && (
             Number.isFinite(bundlePrice)
-              ? bundlePrice < item.regularPrice
+              ? item.setAutomatic || bundlePrice < item.regularPrice
               : !bundleItem &&
                 item.setPrice !== null &&
-                item.setPrice < item.regularPrice &&
+                (item.setAutomatic || item.setPrice < item.regularPrice) &&
                 (groupCounts.get(item.setGroup) || 0) >= item.setMinCount
           ),
         );
@@ -1189,6 +1202,8 @@
           couponTarget: targetSet.has(index),
         };
       });
+      if (coupon && !coupon.bulkStackable && lines.some((line, index) =>
+        line.dealApplied && !items[selected[index]].setCouponCompatible)) continue;
       const subtotal = lines.reduce((sum, line) => sum + line.price, 0);
       const couponBase = lines
         .filter((line) => line.couponTarget)
@@ -1309,17 +1324,31 @@
       return cache.get(mask);
     };
 
+    const basePlanMemo = new Map();
+    const solveBase = (mask) => {
+      if (!mask) return { total: 0, discount: 0, orders: [] };
+      if (basePlanMemo.has(mask)) return basePlanMemo.get(mask);
+      const firstBit = mask & -mask;
+      const whole = getBaseQuote(mask);
+      let best = { total: whole.total, discount: 0, orders: [whole] };
+      // 活动成立时可能覆盖更便宜的单品直降；不用券的剩余作品也必须允许拆单。
+      for (let subset = (mask - 1) & mask; subset; subset = (subset - 1) & mask) {
+        if (!(subset & firstBit)) continue;
+        const quote = getBaseQuote(subset);
+        const rest = solveBase(mask ^ subset);
+        const candidate = { total: quote.total + rest.total, discount: 0,
+          orders: [quote, ...rest.orders] };
+        if (betterPlannerPlan(candidate, best)) best = candidate;
+      }
+      basePlanMemo.set(mask, best);
+      return best;
+    };
     const memo = new Map();
     const solve = (couponPosition, remainingMask, usesRemaining = null) => {
       const key = `${couponPosition}:${remainingMask}:${usesRemaining ?? "new"}`;
       if (memo.has(key)) return memo.get(key);
       if (couponPosition >= coupons.length) {
-        const base = getBaseQuote(remainingMask);
-        const result = {
-          total: base?.total || 0,
-          discount: 0,
-          orders: base ? [base] : [],
-        };
+        const result = solveBase(remainingMask);
         memo.set(key, result);
         return result;
       }
@@ -1924,10 +1953,14 @@
           .map((id) => String(id).toUpperCase())
           .filter((id) => /^[RBV]J\d{6,}$/i.test(id))
       : [];
-    const unrestricted = ["", "all", "all_product", "product_all", "payment"].includes(
+    const unrestricted = ["all", "all_product", "product_all", "payment"].includes(
       conditionType,
     );
     const repeatable = inferRepeatableCoupon(raw, combinedText);
+    const usageLimit = plannerYen(raw?.limited_usage_limit);
+    const remainingUses = usageLimit > 0
+      ? Math.max(0, usageLimit - plannerYen(raw?.limited_usage_count))
+      : repeatable ? Infinity : 1;
     const warnings = [];
     if (
       !unrestricted &&
@@ -1969,8 +2002,10 @@
           : "all",
       minSpendScope: "order",
       stackMode: "after",
-      repeatable,
+      repeatable: repeatable && usageLimit === 0,
+      maxUses: remainingUses,
       allEligible: unrestricted,
+      requireAllEligible: true,
       eligibleIds: [...new Set(eligibleIds)],
       expiresAt,
       autoWarnings: warnings,
@@ -2151,9 +2186,9 @@
       textMinimum ? dealNumber(textMinimum[1]) : 0,
     );
     const postCondition = conditions.post_condition || {};
-    const minCount = Math.max(1, Math.round(dealNumber(postCondition.count, 1)));
+    const minCount = Math.max(1, Math.round(dealNumber(dealTokens(postCondition.count)[0], 1)));
     const repeatable = raw.is_multiple_use === true ||
-      raw.is_multiple_use === 1 ||
+      raw.is_multiple_use === 1 || raw.is_multiple_use === "1" ||
       /何回でも|回数制限なし|不限次数|无限使用|무제한|횟수 제한 없음/i.test(combinedText);
     const expiresAt = dealDateMillis(raw.limit_date ?? raw.end_date);
     const productIds = dealTokens(conditions.product_all)
@@ -2167,15 +2202,15 @@
       conditionType,
       discountType: discountKind === "rate" ? "percent" : "fixed",
       discount: Math.max(0, dealNumber(raw.discount)),
-      maxDiscount: Math.max(0, dealNumber(
+      maxDiscount: Math.max(0, dealNumber(dealTokens(
         raw.maximum_discount_price ?? raw.max_discount ??
         conditions.maximum_discount_price ?? conditions.max_discount,
-      )),
+      )[0])),
       minSpend: Math.max(0, minSpend),
       minCount,
-      maxPrice: Math.max(0, dealNumber(
+      maxPrice: Math.max(0, dealNumber(dealTokens(
         conditions.maximum_applicable_price ?? conditions.maximum_price,
-      )),
+      )[0])),
       productIds: [...new Set(productIds)],
       makerIds: [...new Set(dealTokens(conditions.maker_id))],
       siteIds: [...new Set(dealTokens(conditions.site_ids).map(dealNormalizedSite))],
@@ -2187,15 +2222,69 @@
       usageLimit: Math.max(0, dealNumber(raw.limited_usage_limit)),
       expiresAt,
       relativeExpiry: raw.is_static_limit === false,
+      ruleIssues: dealCouponRuleIssues(conditions, conditionType),
+      // 不从未知 API 字段推断活动叠加；只采用券自身明确的官方说明。
+      bulkStackable: /(?:まとめ買い|セット割|多件活动|组合活动).{0,24}(?:併用可能|併用できます|併用可|可叠加)/i.test(combinedText) &&
+        !/(?:併用不可|併用できません|不可叠加)/i.test(combinedText),
       raw,
     };
+    coupon.remainingUses = coupon.usageLimit > 0
+      ? Math.max(0, coupon.usageLimit - coupon.usageCount)
+      : repeatable ? Number.POSITIVE_INFINITY : 1;
     return coupon;
+  }
+
+  function dealCouponRuleIssues(conditions, conditionType) {
+    const supportedTypes = ["all", "all_product", "product_all", "payment",
+      "id_all", "common", "site_ids", "custom_genre", "worktype"];
+    const issues = [];
+    if (!supportedTypes.includes(conditionType)) {
+      issues.push(`适用范围未确认：${conditionType || "未提供"}`);
+    }
+    const known = new Set(["product_all", "maker_id", "site_ids", "custom_genre",
+      "worktype", "price_sum", "post_condition", "maximum_applicable_price",
+      "maximum_price", "maximum_discount_price", "max_discount"]);
+    for (const key of Object.keys(conditions || {})) {
+      if (!known.has(key) && dealTokens(conditions[key]).length) {
+        issues.push(`尚未识别的条件：${key}`);
+      }
+    }
+    for (const key of Object.keys(conditions?.post_condition || {})) {
+      if (!["count", "price"].includes(key)) issues.push(`尚未识别的件数条件：${key}`);
+    }
+    // price 字段的非默认语义尚无可核实资料，不能把它当成无限制。
+    const postPrice = dealNumber(conditions?.post_condition?.price, 1);
+    if (postPrice !== 1) issues.push("尚未确认的 post_condition.price 条件");
+    const numericConditions = [
+      ["price_sum", conditions?.price_sum],
+      ["maximum_applicable_price", conditions?.maximum_applicable_price],
+      ["maximum_price", conditions?.maximum_price],
+      ["post_condition.count", conditions?.post_condition?.count],
+    ];
+    for (const [key, value] of numericConditions) {
+      if (value === undefined || value === null) continue;
+      const tokens = dealTokens(value);
+      if (tokens.length !== 1 || !Number.isFinite(dealNumber(tokens[0], NaN)) ||
+        dealNumber(tokens[0]) < 0) issues.push(`无法确认金额或件数条件：${key}`);
+    }
+    return issues;
   }
 
   function dealCouponGroupKey(coupon) {
     const sorted = (values) => [...values].sort().join(",");
+    // 每条投放记录内部是 AND，多条记录之间是 OR。只比较合并后的社团、
+    // 站点数组会丢失配对，把 X=(1,girls)|(2,maniax) 与 Y=(1,maniax)|(2,girls)
+    // 当作同一范围，进而错误地共享两张券的使用次数。
+    const scopeSignature = (variant) => JSON.stringify([
+      variant.conditionType,
+      ...["productIds", "makerIds", "siteIds", "customGenres", "workTypes"]
+        .map((field) => [...new Set(variant[field] || [])].sort()),
+      variant.maxPrice || 0,
+    ]);
+    const variants = coupon.scopeVariants?.length ? coupon.scopeVariants : [coupon];
+    const scopeKey = JSON.stringify([...new Set(variants.map(scopeSignature))].sort());
     return [
-      coupon.conditionType,
+      scopeKey,
       coupon.discountType,
       coupon.discount,
       coupon.maxDiscount,
@@ -2210,6 +2299,8 @@
       sorted(coupon.distributeTargets),
       coupon.repeatable ? "repeat" : "single",
       coupon.relativeExpiry ? "relative" : "fixed-expiry",
+      coupon.bulkStackable ? "bulk-stack" : "bulk-unconfirmed",
+      (coupon.ruleIssues || []).join(","),
     ].join("|");
   }
 
@@ -2222,11 +2313,20 @@
       if (!coupon) continue;
       const existing = byId.get(coupon.id);
       if (!existing) {
-        const copy = { ...coupon };
+        const copy = { ...coupon, scopeVariants: [coupon] };
         byId.set(copy.id, copy);
         ordered.push(copy);
         continue;
       }
+      const terms = (entry) => [entry.discountType, entry.discount, entry.maxDiscount,
+        entry.minSpend, entry.minCount, entry.maxPrice, entry.repeatable, entry.remainingUses,
+        entry.bulkStackable].join("|");
+      if (terms(existing) !== terms(coupon)) {
+        existing.ruleIssues = [...new Set([...(existing.ruleIssues || []), "同一券编号的条件记录冲突"])];
+        continue;
+      }
+      existing.scopeVariants.push(coupon);
+      existing.ruleIssues = [...new Set([...(existing.ruleIssues || []), ...(coupon.ruleIssues || [])])];
       for (const field of [
         "productIds",
         "makerIds",
@@ -2256,7 +2356,7 @@
       (Array.isArray(rawCoupons) ? rawCoupons : [])
         .map(normalizeDealCoupon)
         .filter(Boolean)
-        .filter((coupon) => !coupon.expiresAt || coupon.expiresAt > now),
+        .filter((coupon) => (!coupon.expiresAt || coupon.expiresAt > now) && coupon.remainingUses > 0),
     )
       .forEach((coupon) => {
         const key = dealCouponGroupKey(coupon);
@@ -2268,6 +2368,7 @@
             ids: [coupon.id],
             names: [coupon.name],
             instances: 1,
+            remainingUses: coupon.remainingUses,
             earliestExpiry: coupon.expiresAt,
             originals: [{
               id: coupon.id,
@@ -2282,6 +2383,7 @@
         group.ids.push(coupon.id);
         group.names.push(coupon.name);
         group.instances += 1;
+        group.remainingUses += coupon.remainingUses;
         group.originals.push({
           id: coupon.id,
           name: coupon.name,
@@ -2298,40 +2400,33 @@
   }
 
   function dealProductIds(product) {
-    return new Set([product?.id, ...(product?.alternateIds || [])]
+    const info = product?.translationInfo || product?.raw?.translation_info || {};
+    // 优惠券范围不能顺着“原作”关系扩展到其他语言；仅接受本SKU及同语言父商品。
+    return new Set([product?.id, info?.parent_workno, product?.raw?.parent_workno]
       .filter(Boolean)
       .map((value) => String(value).toUpperCase()));
   }
 
   function couponMatchesDealProduct(coupon, product) {
     if (!coupon || !product?.id) return false;
+    if (coupon.ruleIssues?.length || coupon.remainingUses === 0) return false;
+    if (coupon.scopeVariants?.length) {
+      return coupon.scopeVariants.some((variant) => couponMatchesDealProduct(variant, product));
+    }
     const price = dealNumber(product.price);
     if (coupon.maxPrice > 0 && price > coupon.maxPrice) return false;
     const type = coupon.conditionType;
-    if (["", "all", "all_product", "product_all", "payment"].includes(type)) {
-      return true;
-    }
-    if (type === "id_all") {
-      const ids = dealProductIds(product);
-      return coupon.productIds.some((id) => ids.has(id));
-    }
-    if (type === "common") {
-      return coupon.makerIds.length > 0 &&
-        coupon.makerIds.includes(String(product.makerId || ""));
-    }
-    if (type === "site_ids") {
-      const site = dealNormalizedSite(product.siteId || product.site || "");
-      return coupon.siteIds.includes(site);
-    }
-    if (type === "custom_genre") {
-      const genres = new Set(dealTokens(product.customGenres));
-      return coupon.customGenres.some((value) => genres.has(value));
-    }
-    if (type === "worktype") {
-      const workType = String(product.workType || "").toLowerCase();
-      return coupon.workTypes.includes(workType);
-    }
-    return false;
+    const scopes = [
+      ["id_all", coupon.productIds || [], dealProductIds(product)],
+      ["common", coupon.makerIds || [], new Set([String(product.makerId || "")])],
+      ["site_ids", coupon.siteIds || [], new Set([dealNormalizedSite(product.siteId || product.site || "")])],
+      ["custom_genre", coupon.customGenres || [], new Set(dealTokens(product.customGenres))],
+      ["worktype", coupon.workTypes || [], new Set([String(product.workType || "").toLowerCase()])],
+    ];
+    if (!["all", "all_product", "product_all", "payment", ...scopes.map(([name]) => name)].includes(type)) return false;
+    // 同一官方条件对象的多个范围共同约束；投放渠道不作为适用限制。
+    return scopes.every(([name, values, actual]) =>
+      name !== type && !values.length || values.some((value) => actual.has(value)));
   }
 
   function couponEquivalentRate(coupon, product) {
@@ -2343,9 +2438,7 @@
         : rawDiscount;
       return Math.min(100, discount / basis * 100);
     }
-    const basis = coupon.minSpend > 0
-      ? coupon.minSpend
-      : Math.max(1, dealNumber(product?.price));
+    const basis = Math.max(1, dealNumber(coupon.minSpend), dealNumber(product?.price));
     return Math.min(100, (coupon.discount / basis) * 100);
   }
 
@@ -2369,6 +2462,7 @@
         ).length;
         const countShortfall = Math.max(0, coupon.minCount - eligibleCartCount);
         const spendShortfall = Math.max(0, coupon.minSpend - cartSubtotal);
+        const incompatibleCount = cart.length - eligibleCartCount;
         return {
           ...coupon,
           equivalentRate: couponEquivalentRate(coupon, product),
@@ -2376,7 +2470,9 @@
           cartSubtotal,
           countShortfall,
           spendShortfall,
-          ready: countShortfall === 0 && spendShortfall === 0,
+          incompatibleCount,
+          ready: cart.length > 0 && incompatibleCount === 0 &&
+            countShortfall === 0 && spendShortfall === 0,
         };
       })
       .sort((a, b) => b.equivalentRate - a.equivalentRate ||
@@ -2427,6 +2523,11 @@
   }
 
   function calculateBestReach(product, couponOptions, bulkRule) {
+    if (product?.priceKnown === false || !Number.isFinite(dealNumber(product?.price, NaN))) {
+      return { priceKnown: false, price: Infinity, singlePrice: Infinity, currentPrice: NaN,
+        saleRate: 0, bulkRate: 0, platformRate: 0, couponRate: 0, totalRate: 0,
+        bestCoupon: null, singleCoupon: null, conditional: false, priceKind: "unknown", requiresSpend: 0 };
+    }
     const officialPrice = Math.max(0, dealNumber(product?.officialPrice));
     const currentPrice = Math.max(0, dealNumber(product?.price));
     const saleRate = officialPrice > 0 && currentPrice < officialPrice
@@ -2436,43 +2537,68 @@
     const bulkRate = Number.isFinite(bulkUnit) && officialPrice > 0 && bulkUnit < officialPrice
       ? (1 - bulkUnit / officialPrice) * 100
       : 0;
-    const platformRate = Math.max(saleRate, bulkRate);
-    const platformPrice = officialPrice * (1 - platformRate / 100);
-    const rankedCoupons = (Array.isArray(couponOptions) ? couponOptions : [])
-      .map((coupon) => {
-        let rate = coupon.equivalentRate;
-        if (coupon.discountType === "percent") {
-          const rawDiscount = platformPrice * Math.min(100, coupon.discount) / 100;
-          const discount = coupon.maxDiscount > 0
-            ? Math.min(rawDiscount, coupon.maxDiscount)
-            : rawDiscount;
-          rate = platformPrice > 0 ? discount / platformPrice * 100 : 0;
-        } else if (!(coupon.minSpend > 0)) {
-          rate = platformPrice > 0
-            ? Math.min(100, coupon.discount / platformPrice * 100)
-            : 0;
+    const options = (Array.isArray(couponOptions) ? couponOptions : [])
+      .filter((coupon) => !coupon.ruleIssues?.length && coupon.remainingUses !== 0);
+    const paths = [{ price: currentPrice, platformPrice: currentPrice,
+      coupon: null, conditional: false, bulk: false }];
+    if (Number.isFinite(bulkUnit) && bulkUnit < currentPrice) {
+      paths.push({ price: Math.round(bulkUnit), platformPrice: Math.round(bulkUnit),
+        coupon: null, conditional: true, bulk: true });
+    }
+    let requiresSpend = 0;
+    for (const coupon of options) {
+      for (const platform of [{ price: currentPrice, bulk: false },
+        ...(Number.isFinite(bulkUnit) && coupon.bulkStackable === true
+          ? [{ price: Math.round(bulkUnit), bulk: true }] : [])]) {
+        const missingSpend = Math.max(0, dealNumber(coupon.minSpend) - platform.price);
+        if (coupon.discountType === "fixed" && missingSpend > 0) {
+          requiresSpend = requiresSpend > 0 ? Math.min(requiresSpend, missingSpend) : missingSpend;
+          continue; // 满减是整单减额，没有唯一且可达的单件“33%”价格。
         }
-        return { coupon, rate };
-      })
-      .sort((a, b) => b.rate - a.rate ||
-        (a.coupon.earliestExpiry || Infinity) -
-          (b.coupon.earliestExpiry || Infinity));
-    const bestCoupon = rankedCoupons[0]?.coupon || null;
-    const couponRate = rankedCoupons[0]?.rate || 0;
-    const totalRate = 100 - ((100 - platformRate) * (100 - couponRate)) / 100;
+        const discount = dealCouponDiscountAtPrice(coupon, platform.price);
+        paths.push({ price: Math.max(0, platform.price - discount),
+          platformPrice: platform.price, coupon,
+          conditional: platform.bulk || dealNumber(coupon.minCount, 1) > 1 || missingSpend > 0,
+          bulk: platform.bulk, missingSpend });
+      }
+    }
+    paths.sort((a, b) => a.price - b.price || Number(a.conditional) - Number(b.conditional) ||
+      (a.coupon?.earliestExpiry || Infinity) - (b.coupon?.earliestExpiry || Infinity));
+    const best = paths[0];
+    const single = paths.filter((path) => !path.conditional)[0];
+    const platformRate = officialPrice > 0 ? (1 - best.platformPrice / officialPrice) * 100 : 0;
+    const couponRate = best.platformPrice > 0 ? (1 - best.price / best.platformPrice) * 100 : 0;
+    const totalRate = officialPrice > 0 ? (1 - best.price / officialPrice) * 100 : 0;
     return {
       saleRate,
-      bulkRate,
+      bulkRate: best.bulk ? bulkRate : 0,
+      availableBulkRate: bulkRate,
       platformRate,
       couponRate,
       totalRate: Math.max(0, Math.min(100, totalRate)),
-      bestCoupon,
-      fixedOrderApproximation: bestCoupon?.discountType === "fixed" &&
-        bestCoupon?.minSpend > 0,
+      bestCoupon: best.coupon,
+      price: best.price,
+      currentPrice,
+      singlePrice: single.price,
+      singleCoupon: single.coupon,
+      conditional: best.conditional,
+      priceKind: best.conditional ? "conditional" : "single",
+      requiresSpend: best.missingSpend || requiresSpend,
+      fixedOrderApproximation: false,
     };
   }
 
+  function dealCouponDiscountAtPrice(coupon, price) {
+    let discount = coupon.discountType === "fixed"
+      ? Math.min(price, Math.max(0, dealNumber(coupon.discount)))
+      : Math.floor(price * Math.min(100, Math.max(0, dealNumber(coupon.discount))) / 100);
+    if (coupon.maxDiscount > 0) discount = Math.min(discount, coupon.maxDiscount);
+    return Math.max(0, Math.min(price, discount));
+  }
+
   function calculateHypotheticalPrice(product, bestReach) {
+    if (product?.priceKnown === false || bestReach?.priceKnown === false) return Infinity;
+    if (Number.isFinite(bestReach?.price)) return bestReach.price;
     const officialPrice = Math.max(0, dealNumber(product?.officialPrice));
     const rate = Math.max(0, Math.min(100, dealNumber(bestReach?.totalRate)));
     return officialPrice > 0
@@ -2481,6 +2607,10 @@
   }
 
   function isSingleBuyOptimal(product, couponOptions, bulkRule, bestReach) {
+    if (product?.priceKnown === false || bestReach?.priceKnown === false) return false;
+    if (Number.isFinite(bestReach?.singlePrice) && Number.isFinite(bestReach?.price)) {
+      return !bestReach.conditional && bestReach.singlePrice <= bestReach.price;
+    }
     const officialPrice = Math.max(0, dealNumber(product?.officialPrice));
     const currentPrice = Math.max(0, dealNumber(product?.price));
     if (!(officialPrice > 0) || !(currentPrice >= 0)) return false;
@@ -2569,7 +2699,11 @@
     return extractVoiceActorNames(sources);
   }
 
-  function compareDealSortEntries(a, b, mode) {
+  function compareDealSortEntries(a, b, mode, lowestFirst = false) {
+    if (lowestFirst && Boolean(a.isNewLowest) !== Boolean(b.isNewLowest)) {
+      return a.isNewLowest ? -1 : 1;
+    }
+    if (mode === "native") return a.order - b.order;
     if (mode === "platform-expiry") {
       if (a.platformDiscountExpiry !== b.platformDiscountExpiry) {
         return a.platformDiscountExpiry - b.platformDiscountExpiry;
@@ -2581,9 +2715,6 @@
     }
     if (mode === "price" && a.hypotheticalPrice !== b.hypotheticalPrice) {
       return a.hypotheticalPrice - b.hypotheticalPrice;
-    }
-    if (a.isNewLowest !== b.isNewLowest) {
-      return a.isNewLowest ? -1 : 1;
     }
     return a.order - b.order;
   }
@@ -2673,6 +2804,9 @@
       dealCacheMemo = { raw: serialized, value: cache };
     } catch (error) {
       console.warn(`[${APP_NAME}] deal cache write failed:`, error);
+    }
+    if (typeof document !== "undefined" && document.querySelector?.(".dltracker-deal-planner")) {
+      refreshSelectedPlanner();
     }
   }
 
@@ -2917,10 +3051,11 @@
     const translationInfo = typeof raw?.translation_info === "string"
       ? parseTranslationInfo(raw.translation_info)
       : raw?.translation_info;
-    const price = dealNumber(
-      raw?.price ?? nestedYen?.price ?? nestedYen,
-      0,
-    );
+    const rawPrice = raw?.price ?? nestedYen?.price ?? nestedYen;
+    const priceKnown = rawPrice !== null && rawPrice !== undefined &&
+      !(typeof rawPrice === "string" && rawPrice.trim() === "") &&
+      Number.isFinite(dealNumber(rawPrice, NaN)) && dealNumber(rawPrice, NaN) >= 0;
+    const price = priceKnown ? dealNumber(rawPrice) : 0;
     const officialPrice = dealNumber(
       raw?.official_price ?? raw?.regular_price ?? nestedYen?.official_price,
       price,
@@ -2930,6 +3065,7 @@
       title: dealPlainText(raw?.product_name ?? raw?.work_name ?? raw?.title) ||
         String(id || raw?.product_id || raw?.workno || "").toUpperCase(),
       price,
+      priceKnown,
       officialPrice,
       cnyPrice: dealNumber(nestedCny?.price ?? nestedCny, 0),
       voiceActors: extractVoiceActorNames(raw),
@@ -2953,7 +3089,7 @@
     };
   }
 
-  async function ensureProductMetadata(ids, { requestSession = "deal" } = {}) {
+  async function ensureProductMetadata(ids, { requestSession = "deal", maxAgeMs = PRODUCT_METADATA_TTL_MS } = {}) {
     const cache = loadDealCache();
     const unique = [...new Set((Array.isArray(ids) ? ids : [])
       .map((id) => String(id).toUpperCase())
@@ -2962,7 +3098,7 @@
     const missing = [];
     for (const id of unique) {
       const entry = cache.metadata[id];
-      if (entry && Date.now() - dealNumber(entry.fetchedAt) < PRODUCT_METADATA_TTL_MS) {
+      if (entry && Date.now() - dealNumber(entry.fetchedAt) < Math.max(0, maxAgeMs)) {
         result.set(id, normalizedMetadataProduct(id, entry.raw));
       } else {
         missing.push(id);
@@ -4188,18 +4324,26 @@
 
   function enrichCartSnapshotItem(item, cartMetadata) {
     const metadata = cartMetadata.get(String(item.id).toUpperCase()) || {};
+    const metadataCurrencyPair = metadata.cnyPrice > 0 && metadata.price > 0;
+    const itemPriceKnown = item.priceKnown !== false && Number.isFinite(item.price) && item.price >= 0;
+    const metadataPriceKnown = metadata.priceKnown !== false && Number.isFinite(metadata.price) && metadata.price >= 0;
     return {
       ...metadata,
       ...item,
       id: String(item.id).toUpperCase(),
-      price: item.price || metadata.price || 0,
+      price: itemPriceKnown ? item.price : metadataPriceKnown ? metadata.price : 0,
+      priceKnown: itemPriceKnown || metadataPriceKnown,
       // 购物车 DOM 缺少原价时会以当前价占位；结构化接口的
       // official_price 才能区分“231/330”这类平台 30OFF。
       officialPrice: metadata.officialPrice || item.officialPrice || item.price || 0,
       title: item.title || metadata.title || item.id,
       // 接口的 currency_price.CNY 与精确 JPY 现价同源，优先级高于
       // 购物车 DOM 中可能同时包含划线原价的“¥”文本。
-      cnyPrice: metadata.cnyPrice || item.cnyPrice || 0,
+      cnyPrice: metadataCurrencyPair ? metadata.cnyPrice : item.cnyPrice || 0,
+      // 换算价必须与同一次响应中的日元价成对，不能除以已变化的 DOM 现价。
+      currencyJpyPrice: metadataCurrencyPair
+        ? metadata.price
+        : item.currencyJpyPrice || item.price || 0,
     };
   }
 
@@ -4634,7 +4778,20 @@
     }
   }
 
-  function languageEditionsFromDocument(doc, fallbackId = "") {
+  function languageCodeFromEditionLabel(value) {
+    const label = dealPlainText(value).replace(/\s+/g, "").toLowerCase();
+    const aliases = {
+      "日本語": "JPN", "日语": "JPN", "日本语": "JPN", "japanese": "JPN",
+      "簡体中文": "CHI_HANS", "简体中文": "CHI_HANS", "简中": "CHI_HANS",
+      "繁体中文": "CHI_HANT", "繁體中文": "CHI_HANT", "繁中": "CHI_HANT",
+      "english": "ENG", "英語": "ENG", "英语": "ENG",
+      "韓国語": "KO_KR", "한국어": "KO_KR", "韩语": "KO_KR", "korean": "KO_KR",
+    };
+    return aliases[label] || Object.keys(LANGUAGE_LABELS)
+      .find((code) => LANGUAGE_LABELS[code].toLowerCase() === label) || "";
+  }
+
+  function languageEditionsFromDocument(doc) {
     const selector = doc?.querySelector?.(
       '[data-vue-component="language-edition-selector"][data-language-editions]',
     );
@@ -4642,30 +4799,47 @@
     try { raw = JSON.parse(selector?.getAttribute("data-language-editions") || "[]"); } catch { /* noop */ }
     const editions = (Array.isArray(raw) ? raw : []).map((edition, order) => ({
       parentId: String(edition?.workno || "").toUpperCase(),
-      lang: normalizedLanguageCode(edition?.lang),
-      language: languageDisplayName(edition?.lang, edition?.display_label),
+      lang: String(edition?.lang || languageCodeFromEditionLabel(edition?.display_label)).toUpperCase(),
+      language: edition?.lang
+        ? languageDisplayName(edition.lang, edition?.display_label)
+        : dealPlainText(edition?.display_label) || "未知语言",
       displayLabel: dealPlainText(edition?.display_label),
       displayOrder: dealNumber(edition?.display_order, order),
       price: dealNumber(edition?.price, NaN),
       officialPrice: dealNumber(edition?.official_price, NaN),
     })).filter((edition) => isValidProductCode(edition.parentId));
-    if (editions.length) return editions;
-    const id = String(fallbackId || "").toUpperCase();
-    return isValidProductCode(id)
-      ? [{ parentId: id, lang: "JPN", language: "日语", displayLabel: "日语", displayOrder: 0 }]
-      : [];
+    // 新详情页直接输出语言链接；只读作品语言区域，不能把站点界面语言当作品版本。
+    for (const node of doc?.querySelectorAll?.("a.c-workEdition__item--language[href]") || []) {
+      let url;
+      try { url = new URL(node.getAttribute("href"), "https://www.dlsite.com"); } catch { continue; }
+      if (url.hostname !== "www.dlsite.com") continue;
+      const parentId = String(url.pathname.match(/\/product_id\/([RBV]J\d{6,})\.html/i)?.[1] || "").toUpperCase();
+      if (!isValidProductCode(parentId) || editions.some((edition) => edition.parentId === parentId)) continue;
+      const label = dealPlainText(node.querySelector?.(".c-workEdition__itemLabel")?.textContent);
+      const lang = languageCodeFromEditionLabel(label);
+      editions.push({
+        parentId,
+        lang,
+        language: lang ? languageDisplayName(lang, label) : label || "未知语言",
+        displayLabel: label,
+        displayOrder: editions.length,
+        price: NaN,
+        officialPrice: NaN,
+      });
+    }
+    return editions;
   }
 
   function languageFamilyIdFromEditions(identity, editions) {
     return String(
-      (editions || []).find((entry) => normalizedLanguageCode(entry?.lang) === "JPN")
+      (editions || []).find((entry) => entry?.lang === "JPN")
         ?.parentId || identity?.familyId || identity?.parentId || identity?.id || "",
     ).toUpperCase();
   }
 
   async function ensureLanguageFamily(
     productId,
-    { requestSession = "deal", knownProduct = null } = {},
+    { requestSession = "deal", knownProduct = null, forceRefresh = false } = {},
   ) {
     const id = String(productId || "").toUpperCase();
     const metadata = knownProduct
@@ -4676,7 +4850,8 @@
     const cache = loadLanguageFamilyCache();
     const cachedFamilyId = cache.parents[identity.parentId] || identity.familyId;
     const cached = cache.families[cachedFamilyId];
-    if (cached && Date.now() - dealNumber(cached.fetchedAt) < LANGUAGE_FAMILY_TTL_MS) {
+    if (!forceRefresh && cached?.status === "complete" &&
+      Date.now() - dealNumber(cached.fetchedAt) < LANGUAGE_FAMILY_TTL_MS) {
       const resolvedFamilyId = languageFamilyIdFromEditions(identity, cached.editions);
       if (resolvedFamilyId === cachedFamilyId) return cached;
       const migrated = { ...cached, familyId: resolvedFamilyId };
@@ -4692,12 +4867,14 @@
     }
     let editions = [];
     const currentId = extractRjCodeFromUrl(location.href);
-    if (isProductPage(location.href) && [id, identity.parentId].includes(currentId)) {
+    if (!forceRefresh && isProductPage(location.href) && [id, identity.parentId].includes(currentId)) {
       editions = languageEditionsFromDocument(document, identity.parentId);
     }
-    if (!editions.length || editions.length === 1 && editions[0].parentId === identity.parentId) {
+    if (!editions.length) {
+      const section = /^[a-z][a-z0-9-]*$/i.test(product.siteId || "")
+        ? product.siteId.replace(/-touch$/i, "") : currentDlsiteSection();
       const url = new URL(
-        `/${currentDlsiteSection()}/work/=/product_id/${identity.parentId}.html`,
+        `/${section}/work/=/product_id/${identity.parentId}.html`,
         location.origin,
       );
       const html = await fetchSameOriginText(url, "语言版本详情", {
@@ -4708,13 +4885,46 @@
       const doc = new DOMParser().parseFromString(html, "text/html");
       editions = languageEditionsFromDocument(doc, identity.parentId);
     }
+    if (!editions.length) {
+      throw new Error("未能识别作品的语言版本，请稍后重新读取；这不代表没有其他语言");
+    }
+    const editionMetadata = await ensureProductMetadataBatches(
+      editions.map((edition) => edition.parentId), { requestSession },
+    );
+    let incomplete = false;
+    const expectedFamilyId = languageFamilyIdFromEditions(identity, editions);
+    editions = editions.map((edition) => {
+      const entry = editionMetadata.get(edition.parentId);
+      if (!entry) {
+        incomplete = true;
+        return { ...edition, metadataVerified: false };
+      }
+      const info = entry.translationInfo || {};
+      const originalId = String(info.original_workno || "").toUpperCase();
+      if (originalId && originalId !== expectedFamilyId) {
+        throw new Error("语言版本与作品接口的原作编号不一致，请重新读取");
+      }
+      const lang = String(info.lang || edition.lang || "").toUpperCase();
+      return {
+        ...edition,
+        lang,
+        language: lang ? languageDisplayName(lang, edition.displayLabel) : edition.language,
+        metadataVerified: true,
+      };
+    });
     const familyId = languageFamilyIdFromEditions(identity, editions);
-    const family = { familyId, fetchedAt: Date.now(), editions };
-    cache.families[familyId] = family;
-    cache.parents[id] = familyId;
-    cache.parents[identity.parentId] = familyId;
-    editions.forEach((edition) => { cache.parents[edition.parentId] = familyId; });
-    saveLanguageFamilyCache(cache);
+    const family = {
+      familyId, fetchedAt: Date.now(), editions,
+      status: incomplete ? "partial" : "complete",
+      warning: incomplete ? "部分版本的作品信息未取得，可重新读取" : "",
+    };
+    // 请求期间另一个页面可能已补全其他家族，保存前合并最新缓存。
+    const latestCache = loadLanguageFamilyCache();
+    latestCache.families[familyId] = family;
+    latestCache.parents[id] = familyId;
+    latestCache.parents[identity.parentId] = familyId;
+    editions.forEach((edition) => { latestCache.parents[edition.parentId] = familyId; });
+    saveLanguageFamilyCache(latestCache);
     return family;
   }
 
@@ -4834,20 +5044,25 @@
     ]) {
       const raw = node.getAttribute(name) ||
         node.querySelector(`[${name}]`)?.getAttribute(name);
+      if (raw === null || raw === undefined || String(raw).trim() === "") continue;
       const parsed = dealNumber(raw, NaN);
       if (Number.isFinite(parsed) && parsed >= 0) return parsed;
     }
-    return 0;
+    return null;
   }
 
   function isHiddenOrRemovedCartItem(item) {
     const owner = item?.closest?.("li.cart_list_item, li.n_work_list_item") || item;
     if (!owner) return true;
-    if (owner.hidden || owner.classList?.contains("_removed")) return true;
+    if (owner.classList?.contains("_removed")) return true;
     if (String(owner.getAttribute?.("aria-hidden") || "").toLowerCase() === "true") {
       return true;
     }
-    return /display\s*:\s*none/i.test(owner.getAttribute?.("style") || "");
+    if (/display\s*:\s*none/i.test(owner.getAttribute?.("style") || "")) return true;
+    // 助手筛选只改变显示，不表示商品已移出购物车；原站隐藏副本仍须排除。
+    const trackerFiltered = owner.classList?.contains("dltracker-browse-filtered-out") ||
+      owner.classList?.contains("dltracker-buy-later-filtered-out");
+    return Boolean(owner.hidden && !trackerFiltered);
   }
 
   function cartProductsFromRoot(root, area = "active") {
@@ -4865,12 +5080,8 @@
     for (const node of nodes) {
       if (isHiddenOrRemovedCartItem(node)) continue;
       if (cartProductArea(node) !== area) continue;
-      const dataId = node.getAttribute("data-workno") ||
-        node.getAttribute("data-product-id") || "";
-      const href = node.querySelector('a[href*="product_id/"]')?.getAttribute("href") || "";
-      const matched = `${dataId} ${href}`.match(/([RBV]J\d{6,})/i);
-      if (!matched) continue;
-      const id = matched[1].toUpperCase();
+      const id = extractRjCodeFromCartItem(node);
+      if (!id) continue;
       if (seen.has(id)) continue;
       seen.add(id);
       const priceText = node.querySelector(".work_price, .n_work_price_wrap, [class*='price']")?.textContent || "";
@@ -4881,7 +5092,8 @@
         title: dealPlainText(
           node.querySelector(".work_name a, .n_work_name a, a[href*='product_id/']")?.textContent,
         ) || id,
-        price,
+        price: Number.isFinite(price) ? price : 0,
+        priceKnown: Number.isFinite(price),
         officialPrice: dealNumber(
           node.getAttribute("data-official_price") ||
           node.getAttribute("data-bulkbuy_origin_price"),
@@ -5589,6 +5801,7 @@
         cache.bulkRules[key] = {
           key,
           unavailable: true,
+          inactiveReason: closed ? "ended" : "unrecognized",
           fetchedAt,
           ttlMs,
           cacheUntil: fetchedAt + ttlMs,
@@ -5608,6 +5821,11 @@
       return bulkRuleIsActive(rule) ? rule : null;
     } catch (error) {
       console.warn(`[${APP_NAME}] bulkbuy rule failed:`, error);
+      const fetchedAt = Date.now();
+      cache.bulkRules[key] = { key, unavailable: true, inactiveReason: "request-failed",
+        fetchedAt, ttlMs: BULK_RULE_RETRY_INTERVAL_MS,
+        cacheUntil: fetchedAt + BULK_RULE_RETRY_INTERVAL_MS };
+      saveDealCache(cache);
       return null;
     }
   }
@@ -5892,6 +6110,48 @@
     ].includes(mode) ? mode : BUY_LATER_SORT_MODE_REACH;
   }
 
+  function lowestFirstContext() {
+    if (isCartPage(location.href)) return "later";
+    return isFavoritePage(location.href) ? "favorite" : "browse";
+  }
+
+  function isLowestFirstEnabled() {
+    const context = lowestFirstContext();
+    if (lowestFirstRuntime.has(context)) return lowestFirstRuntime.get(context);
+    try {
+      return localStorage.getItem(`${LOWEST_FIRST_STORAGE_KEY}-${context}`) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function setLowestFirstEnabled(enabled) {
+    const context = lowestFirstContext();
+    lowestFirstRuntime.set(context, Boolean(enabled));
+    try {
+      localStorage.setItem(`${LOWEST_FIRST_STORAGE_KEY}-${context}`, enabled ? "1" : "0");
+    } catch {
+      // 当存储被浏览器禁用时，仍保留本页选择。
+    }
+  }
+
+  function createLowestFirstToggle(onChange) {
+    const label = document.createElement("label");
+    label.className = "dltracker-lowest-first-toggle";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = isLowestFirstEnabled();
+    input.addEventListener("change", () => {
+      setLowestFirstEnabled(input.checked);
+      onChange();
+    });
+    const text = document.createElement("span");
+    text.textContent = "优先显示史低作品";
+    label.title = "平台现价达到或低于该语言版本史低的作品优先，组内使用所选排序";
+    label.append(input, text);
+    return label;
+  }
+
   function getBrowseSortMode() {
     if (browseSortModeRuntime !== null) return browseSortModeRuntime;
     if (isFavoritePage(location?.href || "")) {
@@ -6104,6 +6364,7 @@
     if (!cards.length) return;
     stampBrowseOriginalOrder(cards);
     const mode = getBrowseSortMode();
+    const lowestFirst = isLowestFirstEnabled();
     const filters = getBrowseOfferFilters();
     const needPriceRecords = cards.some(({ id }) =>
       /^[RB]J/i.test(id) && !browseRecordById.get(String(id).toUpperCase()));
@@ -6137,7 +6398,7 @@
       const entry = {
         node,
         order,
-        isNewLowest: isRecordNewLowest(record, insight?.product?.price),
+        isNewLowest: isRecordNewLowest(record, insight?.product?.price, insight?.product),
         reachRank,
         hypotheticalPrice: reachRank >= 0
           ? calculateHypotheticalPrice(insight?.product, insight?.bestReach)
@@ -6148,9 +6409,7 @@
       grouped.get(parent).push(entry);
     }
     for (const [parent, entries] of grouped.entries()) {
-      entries.sort(mode === BROWSE_SORT_MODE_NATIVE
-        ? (a, b) => a.order - b.order
-        : (a, b) => compareDealSortEntries(a, b, mode));
+      entries.sort((a, b) => compareDealSortEntries(a, b, mode, lowestFirst));
       const sortedNodes = entries.map((entry) => entry.node);
       const memberNodes = new Set(sortedNodes);
       const currentNodes = [...parent.children].filter((node) => memberNodes.has(node));
@@ -6514,7 +6773,8 @@
       accountButton.type = "button";
       accountButton.className = "dltracker-account-info-button";
       accountButton.textContent = "账号信息";
-      controls.append(sortLabel, offerFilterButton, accountButton);
+      controls.append(createLowestFirstToggle(() => void applyBrowseSortAndFilter()),
+        sortLabel, offerFilterButton, accountButton);
     }
     if (anchor.before !== controls &&
       (controls.parentElement !== anchor.parent ||
@@ -6523,6 +6783,8 @@
     }
     const sort = controls.querySelector(".dltracker-browse-sort");
     if (sort) sort.value = getBrowseSortMode();
+    const lowestToggle = controls.querySelector(".dltracker-lowest-first-toggle input");
+    if (lowestToggle) lowestToggle.checked = isLowestFirstEnabled();
     let purchasedButton = controls.querySelector(".dltracker-hide-purchased-button");
     if (!purchasedButton) {
       purchasedButton = document.createElement("button");
@@ -6545,7 +6807,11 @@
     const ga = document.querySelector(
       `.ga4_event_item_${id}, [class*="ga4_event_item_"][data-price]`,
     );
-    const price = dealNumber(ga?.getAttribute("data-price"), parseCurrentPrice() || 0);
+    const rawPrice = ga?.getAttribute("data-price");
+    const parsedPrice = rawPrice !== null && rawPrice !== undefined && String(rawPrice).trim() !== ""
+      ? dealNumber(rawPrice, NaN) : parseCurrentPrice();
+    const priceKnown = Number.isFinite(parsedPrice) && parsedPrice >= 0;
+    const price = priceKnown ? parsedPrice : 0;
     const officialPrice = dealNumber(
       ga?.getAttribute("data-official_price") || ga?.getAttribute("data-official-price"),
       price,
@@ -6555,6 +6821,7 @@
     return {
       id,
       price,
+      priceKnown,
       officialPrice,
       makerId: ga?.getAttribute("data-maker_id") || ga?.getAttribute("data-maker-id") || "",
       siteId: location.pathname.split("/").filter(Boolean)[0] || "",
@@ -6876,18 +7143,24 @@
   // </deal-insight-format-core>
 
   function currencyRateFromProducts(products) {
+    const rates = [];
     for (const product of Array.isArray(products) ? products : []) {
-      const yen = dealNumber(product?.price);
+      const yen = dealNumber(product?.currencyJpyPrice ?? product?.price);
       const cny = dealNumber(product?.cnyPrice);
-      if (yen > 0 && cny > 0) return cny / yen;
+      if (!(yen > 0 && cny > 0)) continue;
+      const rate = cny / yen;
+      if (rate > 0.025 && rate < 0.15) rates.push(rate);
     }
-    return null;
+    if (!rates.length) return null;
+    rates.sort((a, b) => a - b);
+    const middle = Math.floor(rates.length / 2);
+    return rates.length % 2 ? rates[middle] : (rates[middle - 1] + rates[middle]) / 2;
   }
 
   function dealMoney(value, cnyRate = null) {
     const yen = toYen(value);
     return Number.isFinite(cnyRate) && cnyRate > 0
-      ? `${(Math.round(value) * cnyRate).toFixed(2)}元/${yen}`
+      ? `${yen} ≈${(Math.round(value) * cnyRate).toFixed(2)}元`
       : yen;
   }
 
@@ -6904,6 +7177,8 @@
       ? options.onProgress
       : null;
     const rules = new Map();
+    rules.inactiveKeys = new Set();
+    rules.unknownReasons = new Map();
     const seen = new Set();
     const queue = [];
     for (const product of Array.isArray(products) ? products : []) {
@@ -6921,8 +7196,19 @@
         attemptedKeys?.add(key);
         const insightRule = dealInsightById.get(
           String(product.id || "").toUpperCase())?.bulkRule;
-        const rule = insightRule || await ensureBulkRule(product);
-        if (rule) rules.set(key, rule);
+        const rule = bulkRuleIsActive(insightRule) ? insightRule : await ensureBulkRule(product);
+        if (rule && bulkRuleIsActive(rule)) {
+          rules.set(key, rule);
+        } else {
+          const cached = loadDealCache().bulkRules[key];
+          const fresh = bulkRuleRefreshAfter(cached) > Date.now();
+          const expiry = Number(cached?.expiresAt);
+          const confirmedEnded = fresh && (cached?.inactiveReason === "ended" ||
+            (!cached?.unavailable && Number.isFinite(expiry) && expiry > 0 && expiry <= Date.now()));
+          if (confirmedEnded) rules.inactiveKeys.add(key);
+          else rules.unknownReasons.set(key, cached?.inactiveReason === "request-failed"
+            ? "活动请求未成功" : "活动规则或结束时间尚未确认");
+        }
         finished += 1;
         onProgress?.(finished, queue.length);
       },
@@ -6964,12 +7250,14 @@
         id: String(product?.id || "").toUpperCase(),
         title: String(product?.title || product?.id || "未命名作品"),
         regularPrice: currentPrice,
-        setPrice: Number.isFinite(bulkPrice) && bulkPrice < currentPrice ? bulkPrice : null,
+        setPrice: Number.isFinite(bulkPrice) ? bulkPrice : null,
         setGroup: rule ? String(product?.bulkbuyKey || "") : "",
         setMinCount: theoretical ? 1 : Math.max(2, dealNumber(rule?.minCount, 3)),
         // 定额型按整组计价：理论价用均摊单件价，实际报价由整组函数处理余数。
         bundleSize: bundle && !theoretical ? bundle.size : 0,
         bundleTotal: bundle && !theoretical ? bundle.total : 0,
+        setAutomatic: !theoretical,
+        setCouponCompatible: false,
       };
     });
   }
@@ -6977,33 +7265,33 @@
   function plannerCouponsFromDeals(coupons, products, theoretical = false) {
     const result = [];
     for (const coupon of Array.isArray(coupons) ? coupons : []) {
+      if (coupon.ruleIssues?.length || coupon.remainingUses === 0 || !couponIsCurrent(coupon)) continue;
       const eligibleIds = products
         .filter((product) => couponMatchesDealProduct(coupon, product))
         .map((product) => String(product.id).toUpperCase());
       if (!eligibleIds.length) continue;
-      const proportionalSpendCoupon = theoretical &&
-        coupon.discountType === "fixed" && coupon.minSpend > 0;
       result.push({
         id: coupon.groupKey || coupon.id,
-        name: compactCouponListLabel({
+        name: (coupon.names?.length ? coupon.names.join(" / ") : coupon.name) || compactCouponListLabel({
           ...coupon,
           equivalentRate: couponEquivalentRate(coupon, products[0]),
         }),
-        type: proportionalSpendCoupon ? "percent" : coupon.discountType,
-        value: proportionalSpendCoupon
-          ? Math.min(100, dealNumber(coupon.discount) / coupon.minSpend * 100)
-          : coupon.discount,
-        minSpend: theoretical ? 0 : coupon.minSpend,
-        minEligibleCount: theoretical ? 1 : coupon.minCount,
-        maxDiscount: proportionalSpendCoupon
-          ? dealNumber(coupon.discount)
-          : coupon.maxDiscount || 0,
+        sourceCouponIds: coupon.ids || [coupon.id],
+        expiresAt: coupon.earliestExpiry || coupon.expiresAt,
+        type: coupon.discountType,
+        value: coupon.discount,
+        minSpend: coupon.minSpend,
+        minEligibleCount: coupon.minCount,
+        maxDiscount: coupon.maxDiscount || 0,
         scope: "all",
         minSpendScope: "order",
         stackMode: "after",
         allEligible: false,
-        repeatable: coupon.repeatable,
-        maxUses: coupon.repeatable ? Number.POSITIVE_INFINITY : coupon.instances || 1,
+        requireAllEligible: true,
+        bulkStackable: coupon.bulkStackable === true,
+        repeatable: coupon.repeatable && !Number.isFinite(coupon.remainingUses),
+        maxUses: Number.isFinite(coupon.remainingUses)
+          ? coupon.remainingUses : coupon.repeatable ? Number.POSITIVE_INFINITY : coupon.instances || 1,
         eligibleIds,
       });
     }
@@ -7019,6 +7307,8 @@
       coupon.scope,
       coupon.minSpendScope,
       coupon.stackMode,
+      coupon.requireAllEligible,
+      coupon.bulkStackable,
       [...coupon.eligibleIds].sort().join(","),
     ].join("|");
     const capAtLeast = (candidate, other) =>
@@ -7034,8 +7324,14 @@
   }
 
   async function calculateCartPlans(products, coupons) {
-    const active = (Array.isArray(products) ? products : [])
-      .filter((product) => product?.id && dealNumber(product?.price) >= 0);
+    const selected = Array.isArray(products) ? products : [];
+    const invalid = selected.filter((product) => !product?.id || product.priceKnown === false ||
+      !Number.isFinite(dealNumber(product?.price, NaN)) || dealNumber(product.price) < 0);
+    if (invalid.length) return { empty: false, blocked: true, exact: false,
+      products: selected, currentPlan: null, orderPlans: [], currentBestTotal: null,
+      optimality: "unavailable", excludedCouponCount: 0,
+      limitations: [`${invalid.length} 部作品的日元价格尚未确认，暂不生成购买清单`] };
+    const active = selected;
     if (!active.length) {
       return {
         empty: true,
@@ -7044,30 +7340,48 @@
         theoreticalTotal: 0,
         exact: true,
         splitPlan: null,
+        orderPlans: [], limitations: [], optimality: "exact", excludedCouponCount: 0,
       };
     }
     const rules = await bulkRuleMapForProducts(active);
+    const unresolvedActivities = new Map();
+    for (const product of active) {
+      const key = String(product.bulkbuyKey || "");
+      if (key && !rules.has(key) && !rules.inactiveKeys?.has(key)) {
+        if (!unresolvedActivities.has(key)) unresolvedActivities.set(key, []);
+        unresolvedActivities.get(key).push(product.id);
+      }
+    }
+    if (unresolvedActivities.size) return { empty: false, blocked: true, exact: false,
+      products: active, rules, currentPlan: null, orderPlans: [], currentBestTotal: null,
+      optimality: "unavailable", excludedCouponCount: 0,
+      limitations: [...unresolvedActivities].map(([key, ids]) =>
+        `${ids.join("、")}：${rules.unknownReasons?.get(key) || "多件活动规则尚未确认"}（${key}），暂不生成购买清单`) };
     const items = plannerItemsFromProducts(active, rules, false);
-    const theoreticalItems = plannerItemsFromProducts(active, rules, true);
     const plannerCoupons = pruneDominatedPlannerCoupons(
       plannerCouponsFromDeals(coupons, active, false),
     );
-    const theoreticalCoupons = pruneDominatedPlannerCoupons(
-      plannerCouponsFromDeals(coupons, active, true),
-    );
+    const excluded = (Array.isArray(coupons) ? coupons : []).filter((coupon) =>
+      coupon.ruleIssues?.length || coupon.remainingUses === 0 || !couponIsCurrent(coupon));
+    const limitations = excluded.map((coupon) => `${coupon.name || coupon.id}：${
+      coupon.ruleIssues?.join("；") || (coupon.remainingUses === 0 ? "使用次数已用完" : "已过期")}，未参与规划`);
+    if (rules.size && plannerCoupons.some((coupon) => !coupon.bulkStackable)) {
+      limitations.push("多件活动与优惠券的叠加未经确认时，不把两者叠加计价；请以官方券说明与结算页为准");
+    }
     const exact = items.length <= DEAL_PLANNER_MAX_ITEMS &&
       plannerCoupons.length <= DEAL_PLANNER_MAX_COUPONS;
     const platformTotal = items.reduce((sum, item) => sum + item.regularPrice, 0);
     const singleQuote = quoteBestSingleOrder(items, plannerCoupons);
     const currentPlan = exact ? optimizeDealPlan(items, plannerCoupons) : null;
     const currentBestTotal = currentPlan?.total ?? singleQuote.total;
-    const theoreticalPlan = exact
-      ? optimizeDealPlan(theoreticalItems, theoreticalCoupons)
-      : null;
-    const theoreticalQuote = theoreticalPlan
-      ? null
-      : quoteBestSingleOrder(theoreticalItems, theoreticalCoupons);
-    const theoreticalTotal = theoreticalPlan?.total ?? theoreticalQuote.total;
+    // 不再把取消门槛后的虚构金额称作整车最低。旧字段保留给现有消费者。
+    const theoreticalPlan = currentPlan;
+    const theoreticalTotal = currentBestTotal;
+    if (!exact) limitations.push(`超过精确分单范围（${DEAL_PLANNER_MAX_ITEMS} 部/${DEAL_PLANNER_MAX_COUPONS} 种券），仅比较合法单笔报价，不保证全局最低`);
+    const orderPlans = [{ kind: exact ? "best" : "single", label: exact ? "已确认规则内最低总价" : "单笔可行方案",
+      total: currentBestTotal, orders: currentPlan?.orders || [singleQuote], exact }];
+    if (currentPlan?.orders.length > 1) orderPlans.push({ kind: "single", label: "少操作：合为一单",
+      total: singleQuote.total, orders: [singleQuote], exact: true });
     return {
       empty: false,
       products: active,
@@ -7081,6 +7395,10 @@
       theoreticalPlan,
       theoreticalTotal,
       exact,
+      orderPlans,
+      limitations,
+      excludedCouponCount: excluded.length,
+      optimality: exact ? "exact" : "single-order-only",
       splitPlan: currentPlan && currentPlan.total < singleQuote.total &&
         currentPlan.orders.length > 1 ? currentPlan : null,
     };
@@ -7155,7 +7473,7 @@
     minimumItems = 0,
   ) {
     const target = Math.max(0, Math.ceil(dealNumber(missingSpend)));
-    if (target <= 0) return [[]];
+    if (target <= 0 && minimumItems <= 0) return [[]];
     const candidates = (Array.isArray(items) ? items : [])
       .filter((item) => dealNumber(item?.price) > 0);
     if (!candidates.length) return [];
@@ -7166,7 +7484,9 @@
     // 小计不可能进入“少超额优先”的前三名，无需保留其 DP 状态。
     const maximumPrice = Math.max(...candidates.map((item) =>
       Math.round(dealNumber(item.price))));
-    const maximumSubtotal = target + maximumPrice;
+    const minimumCountSubtotal = [...candidates].map((item) => Math.round(dealNumber(item.price)))
+      .sort((a, b) => b - a).slice(0, minimumCount).reduce((sum, price) => sum + price, 0);
+    const maximumSubtotal = Math.max(target + maximumPrice, minimumCountSubtotal);
     const states = Array.from({ length: candidates.length + 1 }, () => new Map());
     states[0].set(0, []);
     candidates.forEach((item, itemIndex) => {
@@ -7204,7 +7524,7 @@
       const aSubtotal = a.reduce((sum, item) => sum + dealNumber(item.price), 0);
       const bSubtotal = b.reduce((sum, item) => sum + dealNumber(item.price), 0);
       return (aSubtotal - target) - (bSubtotal - target) ||
-        b.length - a.length ||
+        a.length - b.length ||
         recommendationCombinationFinalTotal(a) -
           recommendationCombinationFinalTotal(b) ||
         recommendationCombinationRate(b) - recommendationCombinationRate(a) ||
@@ -7248,10 +7568,8 @@
     const applicable = (Array.isArray(coupons) ? coupons : [])
       .filter((coupon) => couponIsCurrent(coupon) &&
         couponMatchesDealProduct(coupon, product));
-    const higher = applicable.some((coupon) =>
-      couponEquivalentRate(coupon, product) > targetRate + 0.001);
     return {
-      eligible: !higher,
+      eligible: true,
       targetRate,
       tied: applicable.filter((coupon) =>
         (coupon.groupKey || coupon.id) !==
@@ -7285,12 +7603,14 @@
       activityRate > saleRate + 0.001
       ? Math.max(0, dealNumber(targetRule.minCount, 3) - activityCount)
       : 0;
-    const couponOffers = highestRecommendationCoupons(coupons, targetProduct)
+    const couponOffers = (Array.isArray(coupons) ? coupons : [])
+      .filter((coupon) => couponIsCurrent(coupon) && couponMatchesDealProduct(coupon, targetProduct))
       .map((coupon) => {
-        const eligibleCount = cart.filter((product) =>
-          couponMatchesDealProduct(coupon, product)).length;
+        const eligible = cart.filter((product) => couponMatchesDealProduct(coupon, product));
+        const eligibleCount = eligible.length;
         const missing = Math.max(0, dealNumber(coupon.minCount, 1) - eligibleCount);
-        const missingSpend = Math.max(0, dealNumber(coupon.minSpend) - subtotal);
+        const missingSpend = Math.max(0, dealNumber(coupon.minSpend) -
+          platformSubtotalWithBulkRules(eligible, rules));
         if (!missing && !missingSpend) return null;
         return {
           type: missingSpend > 0 ? "spend" : "candidates",
@@ -7299,10 +7619,10 @@
           missing,
           missingSpend,
           targetSpend: dealNumber(coupon.minSpend),
-          needsActivity: activityMissing > 0,
-          activityKey: activityMissing > 0 ? targetProduct.bulkbuyKey : "",
-          activityRule: activityMissing > 0 ? targetRule : null,
-          activityMissing,
+          needsActivity: activityMissing > 0 && coupon.bulkStackable === true,
+          activityKey: activityMissing > 0 && coupon.bulkStackable === true ? targetProduct.bulkbuyKey : "",
+          activityRule: activityMissing > 0 && coupon.bulkStackable === true ? targetRule : null,
+          activityMissing: coupon.bulkStackable === true ? activityMissing : 0,
         };
       })
       .filter(Boolean);
@@ -7346,6 +7666,10 @@
 
   function recommendationCouponRateAtPrice(coupon, product, platformPrice) {
     if (!coupon) return 0;
+    if (coupon.discountType === "fixed") {
+      if (platformPrice < dealNumber(coupon.minSpend)) return 0;
+      return platformPrice > 0 ? dealCouponDiscountAtPrice(coupon, platformPrice) / platformPrice * 100 : 0;
+    }
     if (coupon.discountType === "percent") {
       const rawDiscount = platformPrice * Math.min(100, coupon.discount) / 100;
       const discount = coupon.maxDiscount > 0
@@ -7451,9 +7775,9 @@
 
   function productsWithRecommendationQuote(products, calculation, offer, rules) {
     const finalPrices = recommendationFinalPriceMap(calculation);
-    const quote = calculation.currentPlan?.orders?.[0] || calculation.singleQuote;
-    const lines = new Map((quote?.lines || []).map((line) =>
-      [String(line.id).toUpperCase(), line]));
+    const orders = calculation.currentPlan?.orders || [calculation.singleQuote];
+    const lines = new Map(orders.flatMap((order) => (order?.lines || []).map((line) =>
+      [String(line.id).toUpperCase(), { ...line, couponName: order.couponName }])));
     return products.map((product) => {
       const id = String(product.id).toUpperCase();
       const line = lines.get(id);
@@ -7487,7 +7811,7 @@
           : saleRate > 0 ? `当前${compactOff(saleRate)}` : "无折扣",
         activityLabel,
         applicableActivityLabel,
-        couponLabel: line?.couponTarget ? product.couponLabel : "—",
+        couponLabel: line?.couponTarget ? line.couponName : "—",
         alternativeLabels: product.alternativeLabels,
       };
     });
@@ -7512,14 +7836,17 @@
       targetProduct,
     );
     const results = [];
+    const baseline = await calculateCartPlans(active, coupons);
+    if (baseline.blocked) return results;
     for (const offer of offers) {
       const matching = (Array.isArray(later) ? later : [])
         .map((product, order) => ({ product, order }))
-        .filter(({ product }) =>
+        .filter(({ product }, index, entries) =>
+          !active.some((item) => item.id === product.id) &&
+          entries.findIndex((entry) => entry.product.id === product.id) === index &&
           recommendationCandidateMatchesOffer(product, offer, coupons));
       const withHistory = await Promise.all(matching.map(async ({ product, order }) => {
         const record = await getPriceRecord(String(product.id).toUpperCase());
-        if (!isRecordNewLowest(record, product.price)) return null;
         return {
           ...product,
           ...recommendationCandidatePricing(
@@ -7529,22 +7856,18 @@
             recommendationRules,
           ),
           order,
-          atLowest: true,
+          atLowest: isRecordNewLowest(record, product.price),
           lowestPrice: safeNumber(record?.lowestPrice),
           historyRegularPrice: safeNumber(record?.regularPrice),
         };
       }));
       const candidates = sortRecommendationCandidates(withHistory.filter(Boolean));
       if (!candidates.length) continue;
-      if (offer.type !== "spend") {
-        results.push({ kind: "candidates", offer, candidates });
-        continue;
-      }
       const combinations = spendThresholdCombinations(
         candidates,
         offer.missingSpend,
-        3,
-        Math.max(offer.missing, offer.activityMissing),
+        30,
+        Math.max(1, offer.missing, offer.activityMissing),
       );
       const alternatives = [];
       for (const added of combinations) {
@@ -7554,12 +7877,12 @@
           const rule = recommendationRuleForProduct(product, combinedRules, offer);
           if (rule && product.bulkbuyKey) combinedRules.set(product.bulkbuyKey, rule);
         }
-        const calculation = targetedRecommendationCalculation(
-          combined,
-          offer.coupon,
-          combinedRules,
-        );
-        if (!calculationUsesCoupon(calculation, offer.key)) continue;
+        const calculation = await calculateCartPlans(combined, coupons);
+        if (calculation.blocked) continue;
+        if (offer.coupon && !calculationUsesCoupon(calculation, offer.key)) continue;
+        if (offer.needsActivity && !(calculation.currentPlan?.orders || [calculation.singleQuote])
+          .some((order) => order?.lines?.some((line) =>
+            line.id === targetProduct?.id && line.dealApplied))) continue;
         const quotedAdded = productsWithRecommendationQuote(
           added,
           calculation,
@@ -7570,12 +7893,18 @@
           added: quotedAdded,
           calculation,
           total: calculation.currentBestTotal,
+          baselineTotal: baseline.currentBestTotal,
+          netAdditionalSpend: calculation.currentBestTotal - baseline.currentBestTotal,
+          searchLimited: true,
           spendOverage: Math.max(0, combined.reduce((sum, product) =>
             sum + dealNumber(product.price), 0) - offer.targetSpend),
         });
       }
       if (alternatives.length) {
-        results.push({ kind: "spend", offer, alternatives });
+        alternatives.sort((a, b) => a.netAdditionalSpend - b.netAdditionalSpend ||
+          (a.calculation.currentPlan?.orders.length || 1) - (b.calculation.currentPlan?.orders.length || 1) ||
+          a.added.length - b.added.length);
+        results.push({ kind: "spend", offer, alternatives: alternatives.slice(0, 3) });
       }
     }
     return results;
@@ -7631,7 +7960,7 @@
   function recommendationMoneyLines(value, cnyRate = null) {
     const yen = toYen(value);
     return Number.isFinite(cnyRate) && cnyRate > 0
-      ? [`${(Math.round(value) * cnyRate).toFixed(2)}元/${yen}`]
+      ? [`${yen} ≈${(Math.round(value) * cnyRate).toFixed(2)}元`]
       : [yen];
   }
 
@@ -7775,6 +8104,12 @@
     cnyRate,
     options = {},
   ) {
+    if (recommendation.calculation && (recommendation.calculation.blocked ||
+      !Number.isFinite(recommendation.total))) {
+      appendReachRow(parent, "暂不能报价", (recommendation.calculation.limitations || [])
+        .join("；") || "作品或优惠规则尚未确认完整");
+      return;
+    }
     const products = recommendation.candidates || recommendation.added || [];
     const finalPrices = recommendation.calculation
       ? recommendationFinalPriceMap(recommendation.calculation)
@@ -7785,7 +8120,7 @@
     table.className = "dltracker-reach-recommendation-table";
     const head = document.createElement("thead");
     const headRow = document.createElement("tr");
-    ["作品", "人民币/日元", "现在/平台/史低", "备注", "看详情", "加购物车"]
+    ["作品", "日元 / 约人民币", "现在/平台/史低", "备注", "看详情", "加购物车"]
       .forEach((label) => {
         const cell = document.createElement("th");
         cell.textContent = label;
@@ -7805,22 +8140,19 @@
       );
       const finalPrice = finalPrices.get(String(product.id).toUpperCase()) ??
         dealNumber(product.recommendationPrice, product.price);
-      const historyRegularPrice = Math.max(
-        officialPrice,
-        dealNumber(product.historyRegularPrice, officialPrice),
-      );
+      const historyRegularPrice = safeNumber(product.historyRegularPrice);
+      const historicalLow = safeNumber(product.lowestPrice);
       const platformRate = Math.max(0, dealNumber(product.platformRate));
       const currentRate = officialPrice > 0
         ? Math.max(0, (1 - finalPrice / officialPrice) * 100)
         : 0;
-      const historyRate = historyRegularPrice > 0 &&
-        dealNumber(product.lowestPrice) < historyRegularPrice
-        ? Math.max(0, (1 - dealNumber(product.lowestPrice) / historyRegularPrice) * 100)
-        : 0;
+      const historyRate = historyRegularPrice > 0 && Number.isFinite(historicalLow)
+        ? Math.max(0, (1 - historicalLow / historyRegularPrice) * 100)
+        : null;
       const discounts = [
         { rate: currentRate, text: currentRate > 0 ? compactOff(currentRate) : "无折扣" },
         { rate: platformRate, text: platformRate > 0 ? compactOff(platformRate) : "无折扣" },
-        { rate: historyRate, text: historyRate > 0 ? compactOff(historyRate) : "无折扣" },
+        { rate: historyRate, text: historyRate === null ? "暂无记录" : historyRate > 0 ? compactOff(historyRate) : "无折扣" },
       ];
       const values = [
         product.id || product.title || `作品${index + 1}`,
@@ -7892,6 +8224,28 @@
       "购物车＋推荐总计",
       `优惠前 ${dealMoney(combinedBefore, cnyRate)}｜优惠后 ${dealMoney(recommendation.total, cnyRate)}`,
     );
+    if (Number.isFinite(recommendation.baselineTotal) && Number.isFinite(recommendation.total)) {
+      appendReachRow(totals, "不加购总额", dealMoney(recommendation.baselineTotal, cnyRate));
+      appendReachRow(totals, "加入推荐后总额", dealMoney(recommendation.total, cnyRate));
+      const difference = Number.isFinite(recommendation.netAdditionalSpend)
+        ? recommendation.netAdditionalSpend : recommendation.total - recommendation.baselineTotal;
+      appendReachRow(totals, "相比不加购", difference > 0
+        ? `多付 ${dealMoney(difference, cnyRate)}（多买 ${products.length} 件）`
+        : difference < 0 ? `少付 ${dealMoney(-difference, cnyRate)}（多买 ${products.length} 件）`
+          : `支出不变（多买 ${products.length} 件）`);
+    }
+    const orders = recommendation.calculation.currentPlan?.orders ||
+      (recommendation.calculation.singleQuote ? [recommendation.calculation.singleQuote] : []);
+    const usedCoupons = [...new Set(orders.map((order) => order.couponName).filter(Boolean))];
+    appendReachRow(totals, "方案实际用券", usedCoupons.join("；") || "不使用优惠券");
+    appendReachRow(totals, "价格口径", `共 ${orders.length} 单；表内券后价是本方案的分摊金额，不能单独购买后仍按此价计算。`);
+    const limitations = recommendation.calculation.limitations || [];
+    if (recommendation.searchLimited || !recommendation.calculation.exact || limitations.length) {
+      appendReachRow(totals, "搜索范围", [
+        recommendation.searchLimited ? "仅比较已搜索到的凑单组合，不保证全部组合最低" : "当前为已找到的可行方案",
+        ...limitations,
+      ].join("；"));
+    }
     parent.appendChild(totals);
   }
 
@@ -7930,22 +8284,29 @@
   }
 
   function bestReachFormulaLines(insight, cnyRate = null) {
-    const product = insight.product;
-    const reach = insight.bestReach;
-    const officialPrice = Math.max(0, dealNumber(product.officialPrice));
-    const platformPrice = Math.round(officialPrice * (1 - reach.platformRate / 100));
-    const platformLabel = reach.bulkRate > reach.saleRate
-      ? `${dealNumber(insight.bulkRule?.minCount, 3)}件${compactOff(reach.bulkRate)}`
-      : reach.saleRate > 0 ? `当前平台${compactOff(reach.saleRate)}` : "当前平台价";
-    const lines = [
-      `原价 ${cartLocalizedMoney(officialPrice, cnyRate)}`,
-      `${platformLabel}后 ${cartLocalizedMoney(platformPrice, cnyRate)}`,
-    ];
-    if (reach.bestCoupon) {
-      const couponPrice = calculateHypotheticalPrice(product, reach);
-      lines.push(`${compactCouponListLabel(reach.bestCoupon)}后 ${cartLocalizedMoney(couponPrice, cnyRate)}`);
+    const product = insight.product || {};
+    const reach = insight.bestReach || {};
+    const officialPrice = safeNumber(product.officialPrice);
+    const currentPrice = safeNumber(reach.currentPrice) ?? safeNumber(product.price);
+    const singlePrice = safeNumber(reach.singlePrice) ?? currentPrice;
+    if (!Number.isFinite(currentPrice) || !Number.isFinite(singlePrice)) return ["作品价格尚未读全，暂不能报价"];
+    const lines = [];
+    if (officialPrice > 0) lines.push(`原价 ${cartLocalizedMoney(officialPrice, cnyRate)}`);
+    lines.push(`平台现价 ${cartLocalizedMoney(currentPrice, cnyRate)}`);
+    if (reach.singleCoupon) {
+      const discount = Math.max(0, currentPrice - singlePrice);
+      lines.push(`单买可用券：${compactCouponListLabel(reach.singleCoupon)}，实际减 ${cartLocalizedMoney(discount, cnyRate)}`);
     }
-    lines.push(`${insight.partial ? "当前已知可到" : "本次可到"} ${cartLocalizedMoney(calculateHypotheticalPrice(product, reach), cnyRate)}｜${compactOff(reach.totalRate)}`);
+    lines.push(`${insight.partial ? "已确认的单买到手价" : "单买到手价"} ${cartLocalizedMoney(singlePrice, cnyRate)}`);
+    if (reach.conditional && Number.isFinite(reach.price)) {
+      const conditions = [];
+      if (reach.bulkRate > 0 && insight.bulkRule) conditions.push(bulkRuleLabel(insight.bulkRule));
+      if (reach.bestCoupon) conditions.push(`${compactCouponListLabel(reach.bestCoupon)}（${compactCouponCondition(reach.bestCoupon)}）`);
+      lines.push(`凑单条件价 ${cartLocalizedMoney(reach.price, cnyRate)}｜需满足 ${conditions.join("＋") || "件数或金额门槛"}；额外作品计入整单支出`);
+    }
+    if (reach.requiresSpend > 0) {
+      lines.push(`另有金额门槛：按当前单件还差 ${cartLocalizedMoney(reach.requiresSpend, cnyRate)}；满减按达标整单扣除，不折算成单件折扣`);
+    }
     return lines;
   }
 
@@ -7982,6 +8343,11 @@
         dealNumber(insight?.bestReach?.saleRate),
         dealNumber(insight?.bestReach?.bulkRate),
         dealNumber(insight?.bestReach?.totalRate),
+        safeNumber(insight?.bestReach?.singlePrice),
+        safeNumber(insight?.bestReach?.price),
+        Boolean(insight?.bestReach?.conditional),
+        dealNumber(insight?.bestReach?.requiresSpend),
+        String(insight?.bestReach?.singleCoupon?.groupKey || insight?.bestReach?.singleCoupon?.id || ""),
         String(insight?.bestReach?.bestCoupon?.groupKey ||
           insight?.bestReach?.bestCoupon?.id || ""),
       ],
@@ -8000,10 +8366,11 @@
     summary.textContent = "价格与方案仅供参考，以 DLsite 实际结算为准｜查看计算说明";
     const notes = document.createElement("ul");
     [
-      "本次可到可能依赖尚未满足的件数或金额门槛。",
-      "新增凑单作品的价格不计入未完成方案的理论总价。",
+      "单买到手价只使用当前这件作品能独立满足条件的优惠。",
+      "凑单条件价必须满足标明的门槛；是否划算按包含新增作品的整单支出比较。",
+      "固定满减按每单实际减额计算，不按门槛金额换算成单件优惠率。",
       "每笔订单最多使用一张优惠券。",
-      "当前平台折扣与多件活动二选一，优惠券可与其中一项叠加。",
+      "平台活动与优惠券只有在已确认允许叠加时才同时计入；规则未确认会明确提示。",
       "人民币金额使用 DLsite 同一作品的 CNY/JPY 价格比例估算。",
     ].forEach((text) => {
       const item = document.createElement("li");
@@ -8025,7 +8392,7 @@
     const renderToken = ++openReachRenderToken;
     const renderRoot = document.createElement("div");
     try {
-    const snapshot = latestDealContext.cartSnapshot;
+    const snapshot = latestDealContext.cartSnapshot || {};
     const partialData = Boolean(insight.partial || latestDealContext.partial || !snapshot.loaded);
     const active = snapshot.active || snapshot.products || [];
     const later = snapshot.later || [];
@@ -8051,27 +8418,27 @@
       const partial = document.createElement("div");
       partial.className = "dltracker-reach-warning";
       partial.textContent = labels
-        ? `部分优惠未确认（${labels}），以下仅为当前已知最低。`
-        : "部分优惠未确认，以下仅为当前已知最低。";
+        ? `部分优惠未确认（${labels}），以下仅展示已确认规则下的可行方案。`
+        : "部分优惠未确认，以下仅展示已确认规则下的可行方案。";
       const partialTitle = partialReasonTitle(insight, partialExtras);
       if (partialTitle) partial.title = partialTitle;
       work.appendChild(partial);
     }
-    const currentPrice = dealNumber(insight.product.price);
-    const targetPrice = calculateHypotheticalPrice(insight.product, insight.bestReach);
-    appendReachRow(
+    const currentPrice = safeNumber(insight.product.price);
+    const targetPrice = safeNumber(insight.bestReach?.singlePrice) ?? currentPrice;
+    if (Number.isFinite(currentPrice) && Number.isFinite(targetPrice)) appendReachRow(
       work,
-      "比平台当前折扣价节省",
+      "单买比平台现价节省",
       cartLocalizedMoney(Math.max(0, currentPrice - targetPrice), cnyRate),
     );
-    if (Number.isFinite(lowestPrice)) {
+    if (Number.isFinite(lowestPrice) && Number.isFinite(targetPrice)) {
       const historyDifference = Math.round(targetPrice - lowestPrice);
       const historyComparison = historyDifference < 0
         ? `比史低便宜 ${cartLocalizedMoney(-historyDifference, cnyRate)}`
         : historyDifference > 0
           ? `比史低贵 ${cartLocalizedMoney(historyDifference, cnyRate)}`
           : "与史低相同";
-      appendReachRow(work, "史低对比", historyComparison);
+      appendReachRow(work, "单买到手价与平台史低", historyComparison);
     }
     if (mode === "price") {
       renderRoot.appendChild(work);
@@ -8098,14 +8465,13 @@
       appendReachRow(
         cart,
         "优惠券",
-        reach.bestCoupon ? compactCouponListLabel(reach.bestCoupon) : "无需优惠券",
+        reach.singleCoupon ? compactCouponListLabel(reach.singleCoupon) : "无需优惠券",
       );
-      appendReachRow(
-        cart,
-        "单买结算价＝理论最优价",
-        cartLocalizedMoney(targetPrice, cnyRate),
-        "is-current-best",
-      );
+      if (Number.isFinite(targetPrice)) {
+        appendReachRow(cart, "单买到手价", cartLocalizedMoney(targetPrice, cnyRate), "is-current-best");
+      } else {
+        appendReachRow(cart, "暂不能报价", "当前作品价格尚未读全");
+      }
       renderRoot.appendChild(cart);
       appendReachDisclaimer(renderRoot);
       if (renderToken !== openReachRenderToken || !body.isConnected) return;
@@ -8116,20 +8482,21 @@
     if (snapshot.updatedAt) {
       const updated = document.createElement("div");
       updated.className = "dltracker-reach-muted";
-      updated.textContent = `购物车数据更新于 ${new Date(snapshot.updatedAt).toLocaleString("zh-CN")}${isCartPage(location.href) ? "" : "，离开购物车后可能已变化"}`;
+      updated.textContent = `购物车数据更新于 ${new Date(snapshot.updatedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}（中国时间）${isCartPage(location.href) ? "" : "，离开购物车后可能已变化"}`;
       cart.appendChild(updated);
     }
     const calculation = await calculateCartPlans(active, latestDealContext.coupons);
     if (renderToken !== openReachRenderToken || !body.isConnected) return;
     if (!snapshot.loaded) {
       appendReachRow(cart, "状态", "购物车数据未读取，暂无法计算");
+    } else if (calculation.blocked || (!calculation.empty && !Number.isFinite(calculation.currentBestTotal))) {
+      appendReachRow(cart, "暂不能报价", (calculation.limitations || []).join("；") || "作品或优惠规则尚未确认完整");
     } else if (calculation.empty) {
       appendReachRow(cart, "状态", "立即购买中没有作品");
     } else {
       appendReachRow(cart, "当前平台价合计", cartLocalizedMoney(calculation.platformTotal, cnyRate));
-      appendReachRow(cart, partialData ? "当前已知可结算最低" : "当前可结算最低", cartLocalizedMoney(calculation.currentBestTotal, cnyRate), "is-current-best");
-      appendReachRow(cart, partialData ? "当前已知理论最低" : "理论最低", cartLocalizedMoney(calculation.theoreticalTotal, cnyRate));
-      appendReachRow(cart, "距离理论最低", cartLocalizedMoney(Math.max(0, calculation.currentBestTotal - calculation.theoreticalTotal), cnyRate));
+      const completeCalculation = !partialData && calculation.exact && !(calculation.limitations || []).length;
+      appendReachRow(cart, completeCalculation ? "不加购最低总额" : "不加购可行方案总额", cartLocalizedMoney(calculation.currentBestTotal, cnyRate), "is-current-best");
       const shortfalls = unmetBundleOffers(
         active,
         latestDealContext.coupons,
@@ -8139,10 +8506,10 @@
         : couponMatchesDealProduct(offer.coupon, insight.product))
         .map((offer) => offer.type === "activity"
           ? `${bulkRuleLabel(offer.rule)}·还差${offer.missing}件`
-          : `${compactOff(couponEquivalentRate(offer.coupon, insight.product), "券")}·${cartCouponConditionText({
+          : `${compactCouponListLabel(offer.coupon)}·${cartCouponConditionText({
               ...offer.coupon,
-              countShortfall: offer.type === "count" ? offer.missing : 0,
-              spendShortfall: offer.type === "spend" ? offer.missingSpend : 0,
+              countShortfall: offer.missing || 0,
+              spendShortfall: offer.missingSpend || 0,
             })}`);
       if (shortfalls.length) {
         appendReachRow(cart, "还差条件", shortfalls.slice(0, 3).join("｜"));
@@ -8155,22 +8522,18 @@
         if (insight.bestReach.bestCoupon) {
           satisfied.push(cartCouponConditionText(insight.bestReach.bestCoupon));
         }
-        appendReachRow(cart, "已满足门槛", satisfied.join("｜") || "当前最优条件已满足");
+        appendReachRow(cart, "已满足门槛", satisfied.join("｜") || "当前方案的条件已满足");
       }
-      if (!calculation.exact) {
+      if (!calculation.exact || (calculation.limitations || []).length) {
         const warning = document.createElement("div");
         warning.className = "dltracker-reach-warning";
-        warning.textContent = "组合规模过大，当前价格为近似结果";
+        warning.textContent = [
+          !calculation.exact ? "仅展示已搜索到的可行方案，不保证全部组合最低" : "",
+          ...(calculation.limitations || []),
+        ].filter(Boolean).join("；");
         cart.appendChild(warning);
       }
-      if (calculation.theoreticalTotal < calculation.currentBestTotal) {
-        const note = document.createElement("div");
-        note.className = "dltracker-reach-warning";
-        note.textContent = "理论总价未计入尚未加入的凑单作品价格";
-        cart.appendChild(note);
-      }
-      if (later.length && (status === "needs" ||
-        calculation.theoreticalTotal < calculation.currentBestTotal)) {
+      if (later.length && status === "needs") {
         const recommendations = await buildBundleRecommendations(
           active,
           later,
@@ -8191,7 +8554,7 @@
             const offer = recommendation.offer;
             const offerLabels = [];
             if (offer.coupon) {
-              offerLabels.push(`本单适用优惠券：${compactCouponListLabel({
+              offerLabels.push(`本组目标优惠券：${compactCouponListLabel({
                 ...offer.coupon,
                 equivalentRate: couponEquivalentRate(
                   offer.coupon,
@@ -8200,20 +8563,21 @@
               })}`);
             }
             if (offer.needsActivity) {
-              offerLabels.push(`本单适用平台活动：${bulkRuleLabel(offer.activityRule)}`);
+              offerLabels.push(`本组目标平台活动：${bulkRuleLabel(offer.activityRule)}`);
             }
             const offerSummary = offerLabels.length
               ? `${offerLabels.join("＋")}｜`
               : "";
-            summary.textContent = `${offerSummary}${recommendation.kind === "spend" ? "满额拼单方案" : `候选 ${recommendation.candidates.length} 部`}`;
+            summary.textContent = `${offerSummary}${recommendation.kind === "candidates"
+              ? `候选 ${(recommendation.candidates || []).length} 部` : "凑单支出比较"}`;
             details.appendChild(summary);
             if (recommendation.kind === "candidates") {
               appendRecommendationTable(details, recommendation, cnyRate, {
                 collapseAfter: 10,
               });
             } else {
-              const [best, ...alternatives] = recommendation.alternatives;
-              appendRecommendationTable(details, best, cnyRate);
+              const [best, ...alternatives] = recommendation.alternatives || [];
+              if (best) appendRecommendationTable(details, best, cnyRate);
               if (alternatives.length) {
                 const more = document.createElement("details");
                 more.className = "dltracker-reach-alternatives";
@@ -8222,7 +8586,7 @@
                 more.appendChild(moreSummary);
                 alternatives.forEach((alternative, alternativeIndex) => {
                   const heading = document.createElement("h5");
-                  heading.textContent = `备选方案 ${alternativeIndex + 2}｜超出门槛 ${toYen(alternative.spendOverage)}`;
+                  heading.textContent = `备选方案 ${alternativeIndex + 2}｜加入 ${alternative.added?.length || 0} 件`;
                   more.appendChild(heading);
                   appendRecommendationTable(more, alternative, cnyRate);
                 });
@@ -8634,8 +8998,53 @@
   function createSingleBuyBadge() {
     const badge = document.createElement("div");
     badge.className = "dltracker-single-buy-badge";
-    badge.textContent = "单买即最优";
+    badge.textContent = "单买可用";
     return badge;
+  }
+
+  function isSameLanguageHistoryRecord(record, product) {
+    const current = String(product?.id || record?.rjCode || "").toUpperCase();
+    const source = String(record?.sourceRjCode || record?.rjCode || "").toUpperCase();
+    if (!source || source === current) return true;
+    const info = product?.translationInfo || product?.raw?.translation_info || {};
+    const original = String(info.original_workno || "").toUpperCase();
+    const parent = String(info.parent_workno || product?.raw?.parent_workno || "").toUpperCase();
+    // 仅拒绝有明确跨语言证据的旧缓存，不把译者 SKU 对应的同语言父作品误删。
+    return !(original && source === original && source !== parent);
+  }
+
+  function historyPricePresentation(record, currentPrice, product = null) {
+    const lowest = isSameLanguageHistoryRecord(record, product)
+      ? safeNumber(record?.lowestPrice) : undefined;
+    const current = product?.priceKnown === false ? undefined : safeNumber(currentPrice);
+    const regular = safeNumber(record?.regularPrice);
+    const recordedRate = safeNumber(record?.discountRate);
+    const rate = !Number.isFinite(lowest) ? null : Number.isFinite(recordedRate)
+      ? Math.max(0, Math.min(100, recordedRate))
+      : Number.isFinite(lowest) && regular > 0
+        ? Math.max(0, (1 - lowest / regular) * 100)
+        : null;
+    if (!Number.isFinite(lowest)) return { lowest, rate, atLowest: false, status: "暂无史低数据" };
+    if (!Number.isFinite(current)) return { lowest, rate, atLowest: false, status: "现价未确认" };
+    const difference = Math.round(current) - Math.round(lowest);
+    return {
+      lowest,
+      rate,
+      atLowest: difference <= 0,
+      status: difference < 0
+        ? `新史低 · 比历史记录低 ${toYen(-difference)}`
+        : difference === 0 ? "持平史低" : `距史低 +${toYen(difference)}`,
+    };
+  }
+
+  function purchasePricePresentation(insight) {
+    const reach = insight?.bestReach || {};
+    const current = insight?.product?.priceKnown === false
+      ? undefined : safeNumber(insight?.product?.price);
+    const single = Number.isFinite(current) ? safeNumber(reach.singlePrice) ?? current : undefined;
+    const conditional = reach.conditional === true &&
+      Number.isFinite(reach.price) && reach.price < single ? reach.price : null;
+    return { current, single, conditional, requiresSpend: dealNumber(reach.requiresSpend, 0) };
   }
 
   function createBrowseAnalysisFrame({
@@ -8644,6 +9053,7 @@
     label,
     value = "",
     valueClass = "",
+    note = "",
     rate = null,
     href = "",
     onActivate = null,
@@ -8670,6 +9080,12 @@
       off.className = "dltracker-browse-analysis-off";
       off.textContent = compactOff(rate);
       frame.appendChild(off);
+    }
+    if (note) {
+      const detail = document.createElement("small");
+      detail.className = "dltracker-price-note";
+      detail.textContent = note;
+      frame.appendChild(detail);
     }
     if (onActivate) {
       frame.addEventListener("click", (event) => {
@@ -8699,6 +9115,8 @@
           price: insight.product?.price,
           officialPrice: insight.product?.officialPrice,
           cnyPrice: insight.product?.cnyPrice,
+          currencyJpyPrice: insight.product?.currencyJpyPrice,
+          priceKnown: insight.product?.priceKnown,
           bulkbuyKey: insight.product?.bulkbuyKey,
         },
         bestReach: insight.bestReach,
@@ -8737,43 +9155,24 @@
     }
     const grid = document.createElement("div");
     grid.className = "dltracker-browse-analysis-grid";
-    const reachPrice = insight
-      ? calculateHypotheticalPrice(insight.product, insight.bestReach)
-      : Number.POSITIVE_INFINITY;
-    const lowestPrice = safeNumber(record?.lowestPrice);
-    const comparable = Number.isFinite(reachPrice) &&
-      Number.isFinite(lowestPrice);
+    const prices = purchasePricePresentation(insight);
+    const history = historyPricePresentation(record, prices.current, insight?.product);
+    const lowestPrice = history.lowest;
     const cnyRate = currencyRateFromProducts([insight?.product]);
     grid.appendChild(createBrowseAnalysisFrame({
-      tag: insight ? "button" : "div",
-      className: comparable && reachPrice <= lowestPrice
+      className: history.atLowest
         ? "dltracker-browse-analysis-best"
         : "",
-      label: "本次",
-      value: insight && Number.isFinite(reachPrice)
-        ? cartLocalizedMoney(reachPrice, cnyRate)
+      label: "现价",
+      value: Number.isFinite(prices.current)
+        ? cartLocalizedMoney(prices.current, cnyRate)
         : "读取中",
-      valueClass: insight && Number.isFinite(reachPrice)
-        ? "dltracker-browse-analysis-amount"
-        : "",
-      rate: insight ? insight.bestReach.totalRate : null,
-      onActivate: insight
-        ? () => openReachDialog(insight, lowestPrice, "price")
-        : null,
+      valueClass: "dltracker-browse-analysis-amount",
+      rate: insight?.bestReach?.saleRate,
+      note: history.status,
     }));
-    const historyRegular = Math.max(
-      dealNumber(record?.regularPrice),
-      dealNumber(insight?.product?.officialPrice),
-    );
-    const historyRate = Number.isFinite(lowestPrice) && historyRegular > 0 &&
-      lowestPrice < historyRegular
-      ? (1 - lowestPrice / historyRegular) * 100
-      : 0;
     grid.appendChild(createBrowseAnalysisFrame({
       tag: "button",
-      className: comparable && lowestPrice <= reachPrice
-        ? "dltracker-browse-analysis-best"
-        : "",
       label: "史低",
       value: Number.isFinite(lowestPrice)
         ? cartLocalizedMoney(lowestPrice, cnyRate)
@@ -8781,9 +9180,31 @@
       valueClass: Number.isFinite(lowestPrice)
         ? "dltracker-browse-analysis-amount"
         : "",
-      rate: historyRate,
+      rate: history.rate,
       onActivate: () => openSaleHistoryDialog(id, record, insight?.product),
     }));
+    if (Number.isFinite(prices.single) && prices.single < prices.current) {
+      grid.appendChild(createBrowseAnalysisFrame({
+        tag: "button",
+        className: "dltracker-purchase-price",
+        label: "单买可用",
+        value: cartLocalizedMoney(prices.single, cnyRate),
+        note: "使用已读取的可用优惠券",
+        onActivate: () => openReachDialog(insight, lowestPrice, "price"),
+      }));
+    }
+    if (Number.isFinite(prices.conditional) || prices.requiresSpend > 0) {
+      grid.appendChild(createBrowseAnalysisFrame({
+        tag: "button",
+        className: "dltracker-conditional-price",
+        label: "凑单条件",
+        value: Number.isFinite(prices.conditional)
+          ? `${cartLocalizedMoney(prices.conditional, cnyRate)}起`
+          : `满 ${toYen(prices.requiresSpend)}`,
+        note: "需满足条件；非单买价",
+        onActivate: () => openReachDialog(insight, lowestPrice, "price"),
+      }));
+    }
     grid.appendChild(createBrowseAnalysisFrame({
       className: `dltracker-browse-analysis-trend${record?.dlwatcherUrl ? "" : " is-disabled"}`,
       label: "趋势",
@@ -9916,7 +10337,7 @@
     }
   }
 
-  // 标签固定写成「史低379 JPY / 16.16 RMB」：日元在前，人民币按本地比例估算。
+  // 日元在前，人民币按本地价格对估算并明确标注。
   function purchasedLowChipText(row, cnyRate = null) {
     const cached = purchasedLowestFor(row?.id);
     if (!cached) return { text: "史低读取中…", tone: "pending" };
@@ -9926,7 +10347,7 @@
       ? cnyRate
       : (typeof purchasedCnyRate === "function" ? purchasedCnyRate() : null);
     const cny = Number.isFinite(rate) && rate > 0
-      ? ` / ${(Math.round(lowest) * rate).toFixed(2)} RMB`
+      ? ` ≈ ${(Math.round(lowest) * rate).toFixed(2)} RMB`
       : "";
     const head = `史低${Math.round(lowest)} JPY${cny}`;
     // 和表格用同一套取整：标签上的数字必须能直接相减得到弹窗里的差额。
@@ -12209,9 +12630,11 @@
         : renderAccountReminderForCard(node, id, context));
   }
 
-  function languageDetailUrl(parentId, childId = "") {
+  function languageDetailUrl(parentId, childId = "", siteId = "") {
+    const section = /^[a-z][a-z0-9-]*$/i.test(siteId)
+      ? siteId.replace(/-touch$/i, "") : currentDlsiteSection();
     const url = new URL(
-      `/${currentDlsiteSection()}/work/=/product_id/${String(parentId).toUpperCase()}.html`,
+      `/${section}/work/=/product_id/${String(parentId).toUpperCase()}.html`,
       location.origin,
     );
     if (childId && String(childId).toUpperCase() !== String(parentId).toUpperCase()) {
@@ -12306,13 +12729,20 @@
           (purchasableIds.includes(statusId) ? statusId : "") ||
           (purchasableIds.length === 1 ? purchasableIds[0] : "");
         if (chosen) state.selectedByParent[edition.parentId] = chosen;
-        const insight = await buildInsight(
-          product,
+        // 语言母作品用于归并和同语言史低；优惠与到手价必须对应实际购买的译者 SKU。
+        const quoteProduct = children.find((child) => child.id === chosen) ||
+          (chosen === edition.parentId ? product : null);
+        const insight = quoteProduct ? await buildInsight(
+          quoteProduct,
           latestDealContext.coupons,
           latestDealContext.cartSnapshot.active || [],
           [],
-        );
-        const theoreticalPrice = calculateHypotheticalPrice(product, insight.bestReach);
+        ) : null;
+        const singlePrice = insight?.bestReach?.singlePrice;
+        const theoreticalPrice = quoteProduct
+          ? Number.isFinite(singlePrice) ? singlePrice
+            : calculateHypotheticalPrice(quoteProduct, insight.bestReach)
+          : Number.POSITIVE_INFINITY;
         const record = /^[RB]J/i.test(edition.parentId)
           ? await buildOrUpdateRecord({
               rjCode: edition.parentId,
@@ -12327,13 +12757,13 @@
         rows.push({
           ...edition,
           product,
+          quoteProduct,
           children,
           missingChildIds,
           purchasableIds,
           allIds,
           selectedId: chosen,
-          selectedProduct: children.find((child) => child.id === chosen) ||
-            (chosen === edition.parentId ? product : null),
+          selectedProduct: quoteProduct,
           activeId,
           laterId,
           boughtId,
@@ -12389,13 +12819,13 @@
     const suffix = failed ? `｜另有 ${failed} 个语言读取失败` : "";
     if (winners.some((row) => row.current)) {
       if (winners.length > 1) {
-        return `${winners.map((row) => row.language).join("、")}理论最低价并列${suffix}`;
+        return `${winners.map((row) => row.language).join("、")}单买到手价并列最低${suffix}`;
       }
-      return `当前${current.language}版本理论最低价最优惠${suffix}`;
+      return `当前${current.language}版本单买到手价最低${suffix}`;
     }
     const winner = winners[0];
     const difference = Math.max(0, current.theoreticalPrice - winner.theoreticalPrice);
-    return `${winner.language}版本更优惠，比当前便宜${cartLocalizedMoney(difference, cnyRate)}${suffix}`;
+    return `${winner.language}版本单买更优惠，比当前便宜${cartLocalizedMoney(difference, cnyRate)}${suffix}`;
   }
 
   function languageRowStatusText(row) {
@@ -12472,8 +12902,11 @@
       "a.link_delete, button.link_delete, a.link_move_cart, button.link_move_cart, " +
       "a.link_move_later, button.link_move_later",
     );
-    const detailLink = [...item.querySelectorAll('a[href*="product_id/"]')]
-      .find((node) => !node.closest("[class^='dltracker-'], [class*=' dltracker-']"));
+    const detailLinks = typeof item.querySelectorAll === "function"
+      ? [...item.querySelectorAll('a[href*="product_id/"]')]
+      : [item.querySelector('a[href*="product_id/"]')].filter(Boolean);
+    const detailLink = detailLinks
+      .find((node) => !node.closest?.("[class^='dltracker-'], [class*=' dltracker-']"));
     return cartSkuFromSignals({
       actionProductId: nativeAction?.getAttribute("data-product-id"),
       actionWorkno: nativeAction?.getAttribute("data-workno"),
@@ -12572,11 +13005,12 @@
 
   function appendLanguageDiscountCell(row, parent) {
     const rates = [
-      dealNumber(row.insight?.bestReach?.totalRate),
+      Number.isFinite(row.theoreticalPrice) && dealNumber(row.quoteProduct?.officialPrice) > 0
+        ? (1 - row.theoreticalPrice / row.quoteProduct.officialPrice) * 100 : null,
       dealNumber(row.insight?.bestReach?.saleRate),
       Number.isFinite(row.record?.lowestPrice) && dealNumber(row.record?.regularPrice) > 0
         ? (1 - row.record.lowestPrice /
-          Math.max(dealNumber(row.record.regularPrice), dealNumber(row.product?.officialPrice))) * 100
+          dealNumber(row.record.regularPrice)) * 100
         : null,
     ];
     const max = Math.max(...rates.filter(Number.isFinite));
@@ -12659,7 +13093,7 @@
     if (!state || !body) return;
     const token = ++state.renderToken;
     const initialRender = !state.rows.length || !body.firstElementChild;
-    if (initialRender) body.textContent = "正在读取语言版本与理论最低价…";
+    if (initialRender) body.textContent = "正在读取语言版本与单买到手价…";
     body.setAttribute("aria-busy", "true");
     const retryParents = Array.isArray(state.retryParents) && state.retryParents.length
       ? [...state.retryParents]
@@ -12673,20 +13107,44 @@
     const rows = sortLanguageComparisonRows(mergedRows);
     if (!openLanguageDialogState || token !== state.renderToken || !body.isConnected) return;
     state.rows = rows;
-    const cnyRate = currencyRateFromProducts(rows.map((row) => row.product));
+    const cnyRate = currencyRateFromProducts(rows.map((row) => row.quoteProduct || row.product));
     const winners = new Set(languageWinnerRows(rows).map((row) => row.parentId));
     const root = document.createDocumentFragment();
     const conclusion = document.createElement("p");
     conclusion.className = "dltracker-language-conclusion";
     conclusion.textContent = languageComparisonConclusion(rows, cnyRate);
     root.appendChild(conclusion);
+    if (state.family.warning) {
+      const warning = document.createElement("p");
+      warning.textContent = state.family.warning;
+      root.appendChild(warning);
+    }
+    const reread = document.createElement("button");
+    reread.type = "button";
+    reread.className = "dltracker-language-retry";
+    reread.textContent = "重新读取语言版本";
+    reread.addEventListener("click", async () => {
+      reread.disabled = true;
+      try {
+        const family = await ensureLanguageFamily(state.sourceId, { forceRefresh: true });
+        if (openLanguageDialogState !== state) return;
+        state.family = family;
+        state.rows = [];
+        await refreshOpenLanguageDialog();
+      } catch (error) {
+        showDealToast(error instanceof Error ? error.message : String(error), true, 7000);
+      } finally {
+        reread.disabled = false;
+      }
+    });
+    root.appendChild(reread);
     const wrap = document.createElement("div");
     wrap.className = "dltracker-language-table-wrap";
     const table = document.createElement("table");
     table.className = "dltracker-language-table";
     const head = document.createElement("thead");
     const headRow = document.createElement("tr");
-    ["语言", "作品", "人民币/日元", "现在/平台/史低", "备注", "看详情", "购物车"]
+    ["语言", "作品", "日元 / 约人民币", "现在/平台/史低", "备注", "看详情", "购物车"]
       .forEach((label) => {
         const th = document.createElement("th");
         th.textContent = label;
@@ -12718,15 +13176,16 @@
       priceButton.className = "dltracker-language-price-button";
       priceButton.textContent = row.error
         ? "读取失败"
-        : cartFrameLocalizedMoney(row.theoreticalPrice, cnyRate);
-      priceButton.disabled = Boolean(row.error);
-      if (!row.error) priceButton.addEventListener("click", () => {
+        : !row.quoteProduct ? row.stopped ? "停售" : "请选择译者"
+          : cartFrameLocalizedMoney(row.theoreticalPrice, cnyRate);
+      priceButton.disabled = Boolean(row.error) || !row.quoteProduct;
+      if (!priceButton.disabled) priceButton.addEventListener("click", () => {
         closeLanguageDialog();
         openReachDialog(row.insight, row.record?.lowestPrice, "price");
       });
       price.appendChild(priceButton);
       const discounts = document.createElement("td");
-      if (row.error) discounts.textContent = "—/—/—";
+      if (row.error || !row.insight) discounts.textContent = "—/—/—";
       else {
         const discountButton = document.createElement("button");
         discountButton.type = "button";
@@ -12742,7 +13201,7 @@
       note.textContent = row.error ? "状态：读取失败" : languageRowStatusText(row);
       const detail = document.createElement("td");
       const detailLink = document.createElement("a");
-      detailLink.href = languageDetailUrl(row.parentId, row.selectedId);
+      detailLink.href = languageDetailUrl(row.parentId, row.selectedId, row.product?.siteId);
       detailLink.target = "_blank";
       detailLink.rel = "noopener noreferrer";
       detailLink.textContent = "看详情";
@@ -12832,10 +13291,18 @@
       trigger.textContent = "正在读取…";
     }
     try {
-      const family = await ensureLanguageFamily(id);
-      if (family.editions.length <= 1) {
-        if (trigger) trigger.textContent = "无其他语言";
+      const family = await ensureLanguageFamily(id, { forceRefresh: Boolean(options.forceRefresh) });
+      if (family.status === "complete" && family.editions.length <= 1) {
+        if (trigger) {
+          trigger.textContent = "仅检测到当前语言 · 重查";
+          trigger.dataset.languageSingle = "true";
+        }
+        showDealToast("本次仅检测到当前语言，可再次点击重新读取", false, 5000);
         return;
+      }
+      if (trigger) {
+        trigger.dataset.languageSingle = "false";
+        trigger.textContent = "比较语言版本";
       }
       closeAccountInformationDialog();
       closeReachDialog();
@@ -12881,11 +13348,17 @@
         await renderLanguageComparisonDialog();
       }
     } catch (error) {
+      if (trigger) {
+        trigger.textContent = "重新读取语言版本";
+        trigger.dataset.languageSingle = "true";
+      }
       showDealToast(error instanceof Error ? error.message : String(error), true, 7000);
     } finally {
-      if (trigger && trigger.textContent === "正在读取…") {
+      if (trigger) {
         trigger.disabled = false;
-        trigger.textContent = originalText || "比较语言版本";
+        if (trigger.textContent === "正在读取…") {
+          trigger.textContent = originalText || "比较语言版本";
+        }
       }
     }
   }
@@ -12907,14 +13380,17 @@
     const cache = loadLanguageFamilyCache();
     const familyId = cache.parents[button.dataset.productId];
     const family = familyId ? cache.families[familyId] : null;
-    const noOther = family && Date.now() - dealNumber(family.fetchedAt) < LANGUAGE_FAMILY_TTL_MS &&
+    const noOther = family?.status === "complete" &&
+      Date.now() - dealNumber(family.fetchedAt) < LANGUAGE_FAMILY_TTL_MS &&
       family.editions?.length <= 1;
-    button.textContent = noOther ? "无其他语言" : "比较语言版本";
-    button.disabled = Boolean(noOther);
+    button.textContent = noOther ? "仅检测到当前语言 · 重查" : "比较语言版本";
+    button.dataset.languageSingle = noOther ? "true" : "false";
     button.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      void openLanguageComparison(button.dataset.productId, button);
+      void openLanguageComparison(button.dataset.productId, button, {
+        forceRefresh: button.dataset.languageSingle === "true",
+      });
     });
     return button;
   }
@@ -12926,20 +13402,13 @@
       if (!button.isConnected || !nativeAction.isConnected) return false;
       const rect = nativeAction.getBoundingClientRect();
       if (!(rect.width > 0 && rect.height > 0)) return true;
-      button.style.inlineSize = `${rect.width}px`;
-      button.style.blockSize = `${rect.height}px`;
-      button.style.minInlineSize = `${rect.width}px`;
-      button.style.maxInlineSize = `${rect.width}px`;
-      button.style.minBlockSize = `${rect.height}px`;
-      button.style.maxBlockSize = `${rect.height}px`;
-      const parent = entry.parentElement;
-      if (parent) {
-        const parentRect = parent.getBoundingClientRect();
-        const parentStyle = getComputedStyle(parent);
-        const contentLeft = parentRect.left +
-          dealNumber(parseFloat(parentStyle.borderLeftWidth)) +
-          dealNumber(parseFloat(parentStyle.paddingLeft));
-        entry.style.marginInlineStart = `${Math.max(0, rect.left - contentLeft)}px`;
+      const dimensions = {
+        inlineSize: `${rect.width}px`, blockSize: `${rect.height}px`,
+        minInlineSize: `${rect.width}px`, maxInlineSize: `${rect.width}px`,
+        minBlockSize: `${rect.height}px`, maxBlockSize: `${rect.height}px`,
+      };
+      for (const [property, value] of Object.entries(dimensions)) {
+        if (button.style[property] !== value) button.style[property] = value;
       }
       return true;
     };
@@ -12948,8 +13417,8 @@
       const observer = new ResizeObserver(() => {
         if (!apply()) observer.disconnect();
       });
+      // 只观察原生按钮尺寸。按其横坐标反写相邻入口的 margin 会在 flex 换行中反复反馈。
       observer.observe(nativeAction);
-      if (entry.parentElement) observer.observe(entry.parentElement);
     }
   }
 
@@ -13106,6 +13575,7 @@
 
   function cartDealStatus(insight) {
     if (!insight) return "loading";
+    if (insight.bestReach?.requiresSpend > 0) return "needs";
     if (insight.singleBuyOptimal) return "single";
     const reach = insight.bestReach || {};
     const requirements = [];
@@ -13124,7 +13594,7 @@
   }
 
   function cartDealStatusLabel(status) {
-    if (status === "single") return "单买即最优";
+    if (status === "single") return "单买可用";
     if (status === "met") return "门槛已满足";
     if (status === "needs") return "需凑单";
     return "价格读取中";
@@ -13136,7 +13606,7 @@
     const rounded = Math.round(yenValue);
     const yen = toYen(rounded);
     return Number.isFinite(cnyRate) && cnyRate > 0
-      ? `${(rounded * cnyRate).toFixed(2)}元/${yen}`
+      ? `${yen} ≈${(rounded * cnyRate).toFixed(2)}元`
       : yen;
   }
 
@@ -13146,7 +13616,7 @@
     const rounded = Math.round(yenValue);
     const yen = toYen(rounded);
     return Number.isFinite(cnyRate) && cnyRate > 0
-      ? `${(rounded * cnyRate).toFixed(2)}元/${yen}`
+      ? `${yen} ≈${(rounded * cnyRate).toFixed(2)}元`
       : yen;
   }
 
@@ -13182,6 +13652,7 @@
     label,
     price,
     rate,
+    note = "",
     onActivate = null,
   }) {
     const frame = document.createElement(tag);
@@ -13198,6 +13669,12 @@
       off.className = "dltracker-cart-deal-off";
       off.textContent = compactOff(rate);
       frame.appendChild(off);
+    }
+    if (note) {
+      const detail = document.createElement("small");
+      detail.className = "dltracker-price-note";
+      detail.textContent = note;
+      frame.appendChild(detail);
     }
     if (onActivate) {
       frame.addEventListener("click", (event) => {
@@ -13335,67 +13812,65 @@
     const cnyRate = currencyRateFromProducts(allForRate);
     const grid = document.createElement("div");
     grid.className = "dltracker-cart-deal-grid";
-    const reachPrice = insight
-      ? calculateHypotheticalPrice(insight.product, insight.bestReach)
-      : Number.POSITIVE_INFINITY;
-    const hasPriceComparison = Boolean(insight) &&
-      Number.isFinite(record.lowestPrice);
+    const prices = purchasePricePresentation(insight);
+    const history = historyPricePresentation(record, prices.current, insight?.product);
     if (!insight) {
       grid.appendChild(createCartDealPriceFrame({
         className: "dltracker-cart-reach",
-        label: "本次",
+        label: "现价",
         price: "价格读取中",
         rate: null,
       }));
     } else {
       grid.appendChild(createCartDealPriceFrame({
-        tag: "button",
         className: [
-          "dltracker-cart-reach",
-          hasPriceComparison && reachPrice <= record.lowestPrice
+          "dltracker-cart-platform",
+          history.atLowest
             ? "dltracker-best-reach-gold"
             : "",
         ].filter(Boolean).join(" "),
-        label: "本次",
-        price: cartFrameLocalizedMoney(reachPrice, cnyRate),
-        rate: insight.bestReach.totalRate,
-        onActivate: () => openReachDialog(insight, record.lowestPrice, "price"),
+        label: "现价",
+        price: cartFrameLocalizedMoney(prices.current, cnyRate),
+        rate: insight.bestReach.saleRate,
+        note: history.status,
       }));
     }
-    const historyRegular = Math.max(
-      dealNumber(record.regularPrice),
-      dealNumber(insight?.product?.officialPrice),
-    );
-    const historyRate = historyRegular > 0 &&
-      dealNumber(record.lowestPrice, Infinity) < historyRegular
-      ? (1 - dealNumber(record.lowestPrice) / historyRegular) * 100
-      : 0;
     const historyClassNames = ["dltracker-cart-history"];
-    if (!insight || !Number.isFinite(record.lowestPrice)) {
+    if (!Number.isFinite(history.lowest)) {
       historyClassNames.push("is-unavailable");
-    } else if (record.lowestPrice <= reachPrice) {
-      historyClassNames.push("dltracker-best-reach-gold");
     }
     grid.appendChild(createCartDealPriceFrame({
       tag: "button",
       className: historyClassNames.join(" "),
       label: "史低",
-      price: !insight
-        ? "价格读取中"
-        : Number.isFinite(record.lowestPrice)
-          ? cartFrameLocalizedMoney(record.lowestPrice, cnyRate)
+      price: Number.isFinite(history.lowest)
+          ? cartFrameLocalizedMoney(history.lowest, cnyRate)
           : "暂无数据",
-      rate: insight && Number.isFinite(record.lowestPrice) ? historyRate : null,
+      rate: history.rate,
       onActivate: () => openSaleHistoryDialog(record.rjCode || insight?.product?.id, record, insight?.product),
     }));
-    grid.appendChild(createCartDealPriceFrame({
-      className: "dltracker-cart-platform",
-      label: "平台",
-      price: insight
-        ? cartFrameLocalizedMoney(insight.product.price, cnyRate)
-        : "价格读取中",
-      rate: insight ? insight.bestReach.saleRate : null,
-    }));
+    if (Number.isFinite(prices.single) && prices.single < prices.current) {
+      grid.appendChild(createCartDealPriceFrame({
+        tag: "button",
+        className: "dltracker-cart-reach dltracker-purchase-price",
+        label: "单买可用",
+        price: cartFrameLocalizedMoney(prices.single, cnyRate),
+        note: "使用已读取的可用优惠券",
+        onActivate: () => openReachDialog(insight, record.lowestPrice, "price"),
+      }));
+    }
+    if (Number.isFinite(prices.conditional) || prices.requiresSpend > 0) {
+      grid.appendChild(createCartDealPriceFrame({
+        tag: "button",
+        className: "dltracker-conditional-price",
+        label: "凑单条件",
+        price: Number.isFinite(prices.conditional)
+          ? `${cartFrameLocalizedMoney(prices.conditional, cnyRate)}起`
+          : `满 ${toYen(prices.requiresSpend)}`,
+        note: "需满足条件；非单买价",
+        onActivate: () => openReachDialog(insight, record.lowestPrice, "price"),
+      }));
+    }
     const status = cartDealStatus(insight);
     const statusButton = document.createElement("button");
     statusButton.type = "button";
@@ -13437,7 +13912,8 @@
 
   function createBestReachBadge(insight, lowestPrice) {
     const badge = document.createElement("div");
-    const price = calculateHypotheticalPrice(insight?.product, insight?.bestReach);
+    const prices = purchasePricePresentation(insight);
+    const price = prices.single;
     badge.className = [
       "dltracker-chip",
       "dltracker-best-reach-badge",
@@ -13445,18 +13921,23 @@
     ].join(" ");
     badge.setAttribute("role", "button");
     badge.setAttribute("tabindex", "0");
-    badge.setAttribute("aria-label", "查看本次可到的计算说明");
+    badge.setAttribute("aria-label", "查看单买价格与凑单条件");
     const text = document.createElement("span");
     text.className = "dltracker-chip-text";
-    const label = "本次";
+    const label = "单买可用";
     const cnyRate = currencyRateFromProducts([insight?.product]);
     text.textContent = Number.isFinite(price)
       ? `${label} ${cartFrameLocalizedMoney(price, cnyRate)}`
       : label;
-    const off = document.createElement("span");
-    off.className = "dltracker-off-badge";
-    off.textContent = `${Math.round(insight?.bestReach?.totalRate || 0)}OFF`;
-    badge.append(text, off);
+    badge.appendChild(text);
+    if (Number.isFinite(prices.conditional) || prices.requiresSpend > 0) {
+      const note = document.createElement("small");
+      note.className = "dltracker-price-note";
+      note.textContent = Number.isFinite(prices.conditional)
+        ? `凑单条件价 ${cartFrameLocalizedMoney(prices.conditional, cnyRate)}起；非单买价`
+        : `满 ${toYen(prices.requiresSpend)} 可考虑满减券`;
+      badge.appendChild(note);
+    }
     const open = (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -13494,6 +13975,8 @@
         chipText.textContent = historyChipLabel(
           cartRecord,
           currencyRateFromProducts([insight?.product]),
+          insight?.product?.price,
+          insight?.product,
         );
       }
       if (!insight?.bestReach?.totalRate) continue;
@@ -13546,6 +14029,7 @@
         : []),
     ]);
     if (product?.bulkbuyKey && !bulkRule) reasonSet.add("activity");
+    if (product?.priceKnown === false) reasonSet.add("metadata");
     const insight = {
       product,
       couponOptions: options,
@@ -13603,6 +14087,7 @@
         id,
         title: node.querySelector('a[href*="product_id/"]')?.textContent?.trim() || id,
         price: priceMatch ? Number(priceMatch[1]) : 0,
+        priceKnown: Boolean(priceMatch),
         officialPrice: priceMatch ? Number(priceMatch[1]) : 0,
         cnyPrice: 0,
         voiceActors: [],
@@ -13744,12 +14229,7 @@
       ...cartProducts.map((item) => item.id),
     ]);
     const product = metadata.get(id) || domProduct;
-    const enrichedCart = cartProducts.map((item) => ({
-      ...item,
-      ...(metadata.get(item.id) || {}),
-      id: item.id,
-      price: item.price || metadata.get(item.id)?.price || 0,
-    }));
+    const enrichedCart = cartProducts.map((item) => enrichCartSnapshotItem(item, metadata));
     const partial = !metadata.has(id) && coupons.some((coupon) =>
       ["custom_genre", "common", "site_ids", "worktype"].includes(coupon.conditionType),
     );
@@ -14418,84 +14898,354 @@
     container.appendChild(note);
   }
 
+  // <selected-cart-planner>
+  function normalizeSelectedPlanIds(ids) {
+    return [...new Set((Array.isArray(ids) ? ids : [])
+      .map((id) => String(id).toUpperCase())
+      .filter((id) => /^[RBV]J\d{6,}$/.test(id)))].slice(0, 1000);
+  }
+
+  function loadSelectedPlanIds() {
+    const key = `dltracker-selected-plan-v1:${currentAccountKey()}`;
+    if (loadSelectedPlanIds.key === key && loadSelectedPlanIds.ids) {
+      return [...loadSelectedPlanIds.ids];
+    }
+    let ids = [];
+    try { ids = normalizeSelectedPlanIds(JSON.parse(sessionStorage.getItem(key) || "[]")); } catch { /* empty */ }
+    loadSelectedPlanIds.key = key;
+    loadSelectedPlanIds.ids = ids;
+    return [...ids];
+  }
+
+  function saveSelectedPlanIds(ids) {
+    loadSelectedPlanIds();
+    loadSelectedPlanIds.ids = normalizeSelectedPlanIds(ids);
+    try {
+      sessionStorage.setItem(loadSelectedPlanIds.key, JSON.stringify(loadSelectedPlanIds.ids));
+    } catch { /* Keep selection in this page when storage is unavailable. */ }
+  }
+
+  function selectedPlannerProducts(snapshot, selectedIds) {
+    const products = new Map([...(snapshot?.active || []), ...(snapshot?.later || [])]
+      .map((product) => [String(product.id).toUpperCase(), product]));
+    const ids = normalizeSelectedPlanIds(selectedIds);
+    const missing = ids.filter((id) => !products.has(id));
+    if (missing.length) {
+      throw new Error(`有 ${missing.length} 件已选作品暂未读到（${missing.join("、")}），请恢复列表显示或取消这些选择后重新计算。`);
+    }
+    return ids.map((id) => products.get(id));
+  }
+
+  function selectedPlanFingerprint(products) {
+    return JSON.stringify((products || []).map((product) => [
+      String(product.id).toUpperCase(), product.price, product.officialPrice,
+      product.bulkbuyKey, product.siteId, product.workType,
+    ]).sort((a, b) => a[0].localeCompare(b[0])));
+  }
+
+  function selectedPlanCouponStamp() {
+    const cache = loadDealCache().coupons || {};
+    return `${currentAccountKey()}:${cache.loaded}:${cache.fetchedAt}:${quickHash(JSON.stringify(cache.raw || []))}`;
+  }
+
+  function invalidateSelectedPlan(root, message = "选择或购物车已变化，请重新计算。") {
+    if (!root) return;
+    root.dataset.planRevision = String(Number(root.dataset.planRevision || 0) + 1);
+    delete root.dataset.planCouponStamp;
+    const result = root.querySelector(".dltracker-planner-result");
+    if (result?.childNodes.length) {
+      result.replaceChildren();
+      const notice = document.createElement("p");
+      notice.className = "dltracker-planner-muted";
+      notice.textContent = message;
+      result.appendChild(notice);
+    }
+  }
+
+  function refreshSelectedPlanner(root = document.querySelector(".dltracker-deal-planner")) {
+    if (!root) return;
+    if (root.dataset.planCouponStamp && root.dataset.planCouponStamp !== selectedPlanCouponStamp()) {
+      invalidateSelectedPlan(root, "账号或官方优惠券已更新，请重新计算。");
+    }
+    const selected = new Set(loadSelectedPlanIds());
+    for (const input of document.querySelectorAll(".dltracker-plan-selection input")) {
+      input.checked = selected.has(input.dataset.productId);
+    }
+    const launcher = root.querySelector(".dltracker-planner-launcher");
+    if (launcher) launcher.textContent = `分单建议 · 已选 ${selected.size} 件`;
+    const summary = root.querySelector(".dltracker-selected-summary");
+    if (summary) summary.textContent = selected.size
+      ? `已选 ${selected.size} 件 · 只计算选中作品，不额外加购`
+      : "请在购物车或“稍后再买”中勾选想买的作品。";
+    const calculate = root.querySelector(".dltracker-selected-calculate");
+    if (calculate) calculate.disabled = !selected.size || root.dataset.calculating === "true";
+    const cache = loadDealCache().coupons;
+    const stamp = root.querySelector(".dltracker-selected-coupon-status");
+    if (stamp) stamp.textContent = cache.loaded
+      ? `官方优惠券：${(cache.raw || []).length} 张 · 更新于 ${new Date(cache.fetchedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}（中国时间）`
+      : "尚未读取官方优惠券；计算时会读取当前账号的优惠券。";
+  }
+
+  function injectSelectedPlannerChoices() {
+    if (!isCartPage(location.href)) return;
+    const root = document.querySelector(".dltracker-deal-planner");
+    for (const item of getCartItems()) {
+      if (!isRenderableCartItem(item)) continue;
+      const id = extractRjCodeFromCartItem(item);
+      if (!id) continue;
+      let label = item.querySelector(".dltracker-plan-selection");
+      if (label?.dataset.productId === id) continue;
+      label?.remove();
+      label = document.createElement("label");
+      label.className = "dltracker-plan-selection";
+      label.dataset.productId = id;
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.dataset.productId = id;
+      input.checked = loadSelectedPlanIds().includes(id);
+      const text = document.createElement("span");
+      text.textContent = "加入分单计算";
+      label.append(input, text);
+      label.addEventListener("click", (event) => event.stopPropagation());
+      input.addEventListener("change", () => {
+        const selected = new Set(loadSelectedPlanIds());
+        if (input.checked) selected.add(id); else selected.delete(id);
+        saveSelectedPlanIds([...selected]);
+        invalidateSelectedPlan(root);
+        refreshSelectedPlanner(root);
+      });
+      item.appendChild(label);
+    }
+    const snapshot = cartSnapshotFromRoot(document);
+    const fingerprint = selectedPlanFingerprint([...(snapshot.active || []), ...(snapshot.later || [])]);
+    if (root && root.dataset.cartFingerprint && root.dataset.cartFingerprint !== fingerprint) {
+      invalidateSelectedPlan(root, "购物车作品或价格已变化，请重新计算。");
+    }
+    if (root) root.dataset.cartFingerprint = fingerprint;
+    refreshSelectedPlanner(root);
+  }
+
+  function renderSelectedPlanResults(container, calculation, products) {
+    container.replaceChildren();
+    const plans = calculation.orderPlans?.length ? calculation.orderPlans
+      : [calculation.currentPlan || { total: calculation.singleQuote.total, orders: [calculation.singleQuote] }];
+    const cnyRate = currencyRateFromProducts(products);
+    const money = (value) => cartLocalizedMoney(value, cnyRate);
+    const limitations = calculation.limitations || [];
+    const intro = document.createElement("p");
+    intro.className = "dltracker-planner-result-summary";
+    intro.textContent = `${calculation.exact && !limitations.length ? "所选作品最低总价" : "按已确认规则找到的方案"} ${money(calculation.currentBestTotal)} · ${products.length} 件`;
+    container.appendChild(intro);
+    if (calculation.singleQuote) {
+      const comparison = document.createElement("p");
+      comparison.className = "dltracker-planner-muted";
+      comparison.textContent = `单笔合法方案 ${money(calculation.singleQuote.total)}；推荐方案少付 ${money(Math.max(0, calculation.singleQuote.total - calculation.currentBestTotal))}。`;
+      container.appendChild(comparison);
+    }
+    const seen = new Set();
+    plans.forEach((plan, planIndex) => {
+      const signature = JSON.stringify(plan.orders.map((order) => [order.couponId, order.lines.map((line) => line.id).sort()]).sort());
+      if (seen.has(signature)) return;
+      seen.add(signature);
+      const group = document.createElement("details");
+      group.className = "dltracker-selected-plan";
+      group.open = planIndex === 0;
+      const heading = document.createElement("summary");
+      const extra = plan.total - calculation.currentBestTotal;
+      heading.textContent = `${planIndex === 0 ? "推荐方案" : "少分单备选"} · ${plan.orders.length} 单 · ${money(plan.total)}${extra > 0 ? `（多付 ${money(extra)}）` : ""}`;
+      group.appendChild(heading);
+      plan.orders.forEach((order, index) => {
+        const card = document.createElement("section");
+        card.className = "dltracker-planner-order";
+        const title = document.createElement("strong");
+        title.textContent = `第 ${index + 1} 单 · ${order.couponName || "不使用优惠券"}`;
+        card.appendChild(title);
+        const list = document.createElement("ul");
+        for (const line of order.lines) {
+          const row = document.createElement("li");
+          row.textContent = `${line.title || line.id}（${line.id}） · ${money(line.price)}${line.dealApplied ? " · 参加平台活动" : ""}`;
+          list.appendChild(row);
+        }
+        card.appendChild(list);
+        const coupon = calculation.plannerCoupons?.find((entry) => entry.id === order.couponId);
+        if (coupon) {
+          const conditions = [];
+          if (coupon.minSpend > 0) conditions.push(`满 ${toYen(coupon.minSpend)}`);
+          if (coupon.minEligibleCount > 1) conditions.push(`${coupon.minEligibleCount} 件起用`);
+          const valid = document.createElement("p");
+          valid.className = "dltracker-planner-muted";
+          valid.textContent = `本单全部作品适用${conditions.length ? `，${conditions.join("、")}已满足` : "，无金额/件数门槛"}。`;
+          card.appendChild(valid);
+        }
+        const total = document.createElement("p");
+        total.className = "dltracker-planner-order-total";
+        total.textContent = `活动后小计 ${money(order.subtotal)} − 券优惠 ${money(order.discount)} = 应付 ${money(order.total)}`;
+        card.appendChild(total);
+        group.appendChild(card);
+      });
+      container.appendChild(group);
+    });
+    if (limitations.length) {
+      const note = document.createElement("p");
+      note.className = "dltracker-planner-warning";
+      note.textContent = limitations.join("；");
+      container.appendChild(note);
+    }
+    const note = document.createElement("p");
+    note.className = "dltracker-planner-muted";
+    note.textContent = "按上述分组在官网分别结算；未选作品需暂时留在稍后再买。建议不会移动作品、套券或下单，最终金额以官网结算为准。";
+    container.appendChild(note);
+  }
+
+  async function calculateSelectedCartPlan(root) {
+    if (root.dataset.calculating === "true") return;
+    const ids = loadSelectedPlanIds();
+    if (!ids.length) return;
+    root.dataset.calculating = "true";
+    const accountKey = currentAccountKey();
+    const revision = root.dataset.planRevision || "0";
+    const resultBox = root.querySelector(".dltracker-planner-result");
+    resultBox.textContent = "正在核对所选作品、官方优惠券与平台活动…";
+    refreshSelectedPlanner(root);
+    try {
+      const snapshot = cartSnapshotFromRoot(document);
+      const selected = selectedPlannerProducts(snapshot, ids);
+      const startFingerprint = selectedPlanFingerprint(selected);
+      const metadata = await ensureProductMetadataBatches(ids, { maxAgeMs: 60000 });
+      const products = selected.map((item) => {
+        const product = metadata.get(item.id);
+        if (!product || product.priceKnown === false || !Number.isFinite(product.price) || product.price < 0) {
+          throw new Error(`${item.id} 的官方价格或作品条件尚未读全，请稍后重试。`);
+        }
+        if (!product.onSale) throw new Error(`${item.id} 暂不可购买，请核对所选语言和译者商品。`);
+        return { ...item, ...product, id: item.id, title: item.title || product.title };
+      });
+      const couponCache = loadDealCache().coupons;
+      const stale = accountKey === "account-unresolved" || !couponCache.loaded || Date.now() - Number(couponCache.fetchedAt || 0) > 60000;
+      const rawCoupons = await ensureDealCoupons(stale);
+      const couponStamp = selectedPlanCouponStamp();
+      const calculation = await calculateCartPlans(products, groupDealCoupons(rawCoupons));
+      if (calculation.blocked) {
+        throw new Error((calculation.limitations || []).join("；") || "所选作品信息不完整，暂不能计算。");
+      }
+      const freshSelected = selectedPlannerProducts(cartSnapshotFromRoot(document), ids);
+      if (revision !== (root.dataset.planRevision || "0") ||
+        accountKey !== currentAccountKey() || couponStamp !== selectedPlanCouponStamp() ||
+        JSON.stringify(ids) !== JSON.stringify(loadSelectedPlanIds()) ||
+        startFingerprint !== selectedPlanFingerprint(freshSelected)) {
+        throw new Error("计算期间选择或价格发生变化，请重新计算。");
+      }
+      renderSelectedPlanResults(resultBox, calculation, products);
+      root.dataset.planCouponStamp = couponStamp;
+    } catch (error) {
+      resultBox.replaceChildren();
+      const message = document.createElement("p");
+      message.className = "dltracker-planner-warning";
+      message.textContent = error instanceof Error ? error.message : String(error);
+      resultBox.appendChild(message);
+    } finally {
+      root.dataset.calculating = "false";
+      refreshSelectedPlanner(root);
+    }
+  }
+  // </selected-cart-planner>
+
   function renderDealPlanner(root) {
     const panel = root.querySelector(".dltracker-planner-panel");
     const body = root.querySelector(".dltracker-planner-body");
     const resultBox = root.querySelector(".dltracker-planner-result");
     if (!panel || !body || !resultBox) return;
-    const state = getPlannerState();
-    const items = extractPlannerItemsFromCart(state.itemOverrides);
     body.replaceChildren();
-    resultBox.replaceChildren();
-    const rerender = () => renderDealPlanner(root);
-    renderPlannerItems(body, items, state, rerender);
-    renderPlannerCoupons(body, items, state, rerender);
-
-    const calculate = document.createElement("button");
-    calculate.type = "button";
-    calculate.className = "dltracker-planner-primary";
-    calculate.textContent = "计算最优拆单方案";
-    calculate.disabled = !items.length;
-    calculate.addEventListener("click", async () => {
-      calculate.disabled = true;
-      const oldText = calculate.textContent;
-      calculate.textContent = "正在解析优惠券条件…";
+    const summary = document.createElement("p");
+    summary.className = "dltracker-selected-summary";
+    const stamp = document.createElement("p");
+    stamp.className = "dltracker-planner-muted dltracker-selected-coupon-status";
+    const actions = document.createElement("div");
+    actions.className = "dltracker-selected-actions";
+    const addAction = (title, action) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "dltracker-planner-secondary";
+      button.textContent = title;
+      button.addEventListener("click", action);
+      actions.appendChild(button);
+      return button;
+    };
+    addAction("选择当前显示作品", () => {
+      const ids = new Set(loadSelectedPlanIds());
+      for (const item of getCartItems()) {
+        if (!isRenderableCartItem(item) || item.hidden || item.closest("[hidden], .dltracker-buy-later-filtered-out, .dltracker-browse-filtered-out") || !item.getClientRects().length) continue;
+        const id = extractRjCodeFromCartItem(item);
+        if (id) ids.add(id);
+      }
+      saveSelectedPlanIds([...ids]);
+      invalidateSelectedPlan(root);
+      refreshSelectedPlanner(root);
+    });
+    addAction("清空选择", () => {
+      saveSelectedPlanIds([]);
+      invalidateSelectedPlan(root);
+      refreshSelectedPlanner(root);
+    });
+    const refresh = addAction("刷新官方优惠券", async () => {
+      refresh.disabled = true;
       try {
-        const freshState = getPlannerState();
-        const freshItems = extractPlannerItemsFromCart(
-          freshState.itemOverrides,
-        );
-        const resolvedCoupons = await resolveImportedCouponEligibility(
-          freshItems,
-          freshState.coupons,
-        );
-        const activeCoupons = resolvedCoupons.filter((coupon) => {
-          if (coupon.expiresAt && Date.parse(coupon.expiresAt) <= Date.now()) {
-            return false;
-          }
-          return coupon.allEligible || coupon.eligibleIds?.length;
-        });
-        renderPlannerResult(
-          resultBox,
-          optimizeDealPlan(freshItems, activeCoupons),
-        );
+        await ensureDealCoupons(true);
+        invalidateSelectedPlan(root, "官方优惠券已更新，请重新计算。");
       } catch (error) {
-        resultBox.replaceChildren();
-        const message = document.createElement("p");
-        message.className = "dltracker-planner-warning";
-        message.textContent = error instanceof Error ? error.message : String(error);
-        resultBox.appendChild(message);
+        invalidateSelectedPlan(root);
+        resultBox.textContent = `优惠券刷新失败：${error instanceof Error ? error.message : String(error)}`;
       } finally {
-        calculate.disabled = !extractPlannerItemsFromCart(
-          getPlannerState().itemOverrides,
-        ).length;
-        calculate.textContent = oldText;
+        refresh.disabled = false;
+        refreshSelectedPlanner(root);
       }
     });
-    body.appendChild(calculate);
+    const calculate = document.createElement("button");
+    calculate.type = "button";
+    calculate.className = "dltracker-planner-primary dltracker-selected-calculate";
+    calculate.textContent = "计算所选作品怎么买更省";
+    calculate.addEventListener("click", () => void calculateSelectedCartPlan(root));
+    body.append(summary, stamp, actions, calculate);
+    refreshSelectedPlanner(root);
   }
 
   function injectDealPlanner() {
     if (!isCartPage(location.href)) return;
-    if (document.querySelector(".dltracker-deal-planner")) return;
+    if (document.querySelector(".dltracker-deal-planner")) {
+      injectSelectedPlannerChoices();
+      return;
+    }
     const root = document.createElement("div");
     root.className = "dltracker-deal-planner";
     const launcher = document.createElement("button");
     launcher.type = "button";
     launcher.className = "dltracker-planner-launcher";
-    launcher.textContent = "最优买法";
+    launcher.textContent = "分单建议 · 已选 0 件";
+    launcher.setAttribute("aria-expanded", "false");
+    launcher.setAttribute("aria-controls", "dltracker-selected-planner-panel");
     const panel = document.createElement("section");
     panel.className = "dltracker-planner-panel";
+    panel.id = "dltracker-selected-planner-panel";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-label", "所选作品的分单购买建议");
     panel.hidden = true;
     const header = document.createElement("header");
     const title = document.createElement("strong");
-    title.textContent = "DLsite 最优买法（本地计算）";
+    title.textContent = "所选作品的分单购买建议";
     const close = document.createElement("button");
     close.type = "button";
     close.className = "dltracker-planner-close";
     close.textContent = "×";
     close.addEventListener("click", () => {
       panel.hidden = true;
+      launcher.setAttribute("aria-expanded", "false");
+      launcher.focus();
+    });
+    panel.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        close.click();
+      }
     });
     header.appendChild(title);
     header.appendChild(close);
@@ -14506,19 +15256,15 @@
     panel.appendChild(header);
     panel.appendChild(body);
     panel.appendChild(result);
-    launcher.addEventListener("click", async () => {
-      panel.hidden = false;
-      launcher.disabled = true;
-      const oldText = launcher.textContent;
-      launcher.textContent = "正在读取优惠券…";
-      await ensureDlsiteCoupons();
-      renderDealPlanner(root);
-      launcher.disabled = false;
-      launcher.textContent = oldText;
+    launcher.addEventListener("click", () => {
+      panel.hidden = !panel.hidden;
+      launcher.setAttribute("aria-expanded", String(!panel.hidden));
+      if (!panel.hidden) renderDealPlanner(root);
     });
     root.appendChild(launcher);
     root.appendChild(panel);
     document.body.appendChild(root);
+    injectSelectedPlannerChoices();
   }
 
   function isBuyLaterSortEnabled() {
@@ -14656,12 +15402,8 @@
         const enabled = Boolean(input.checked);
         setBuyLaterSortEnabled(enabled);
         updateState();
-        if (enabled) {
-          stampBuyLaterOriginalOrder();
-          void sortBuyLaterItems();
-        } else {
-          restoreBuyLaterOriginalOrder();
-        }
+        stampBuyLaterOriginalOrder();
+        void sortBuyLaterItems();
       });
 
       modeSelect.addEventListener("change", () => {
@@ -14683,6 +15425,7 @@
       filterWrap.appendChild(offerFilterButton);
 
       controls.appendChild(toggle);
+      controls.appendChild(createLowestFirstToggle(() => void sortBuyLaterItems()));
       controls.appendChild(modeWrap);
       controls.appendChild(filterWrap);
       if (header.isMobile) {
@@ -14705,6 +15448,8 @@
       ".dltracker-buy-later-mode-select",
     );
     const modeWrap = controls.querySelector(".dltracker-buy-later-mode");
+    const lowestToggle = controls.querySelector(".dltracker-lowest-first-toggle input");
+    if (lowestToggle) lowestToggle.checked = isLowestFirstEnabled();
 
     if (input) {
       input.checked = isBuyLaterSortEnabled();
@@ -14863,9 +15608,11 @@
     );
   }
 
-  function isRecordNewLowest(record, currentPrice) {
-    const compareCurrent = safeNumber(currentPrice) ??
-      getRecordCompareCurrentPrice(record);
+  function isRecordNewLowest(record, currentPrice, product = null) {
+    if (product?.priceKnown === false) return false;
+    if (!isSameLanguageHistoryRecord(record, product)) return false;
+    // 史低优先只比较当前已确认的平台日元价，不使用第三方旧现价或理论券后价。
+    const compareCurrent = safeNumber(currentPrice);
     const lowestPrice = safeNumber(record?.lowestPrice);
     if (typeof compareCurrent !== "number" || typeof lowestPrice !== "number") {
       return false;
@@ -14882,11 +15629,12 @@
     const ownerItems = getBuyLaterOwnerItems();
     if (!ownerItems.length) return;
     applyBuyLaterBundleFilter(ownerItems);
-    if (!isBuyLaterSortEnabled()) {
+    const lowestFirst = isLowestFirstEnabled();
+    if (!isBuyLaterSortEnabled() && !lowestFirst) {
       restoreBuyLaterOriginalOrder();
       return;
     }
-    const sortMode = getBuyLaterSortMode();
+    const sortMode = isBuyLaterSortEnabled() ? getBuyLaterSortMode() : BROWSE_SORT_MODE_NATIVE;
 
     const priceRecords = new Map();
     try {
@@ -14912,7 +15660,7 @@
       const insight = rjCode
         ? dealInsightById.get(String(rjCode).toUpperCase())
         : null;
-      const isNewLowest = isRecordNewLowest(record, insight?.product?.price);
+      const isNewLowest = isRecordNewLowest(record, insight?.product?.price, insight?.product);
       const reachRank = dealNumber(insight?.bestReach?.totalRate, -1);
       const hypotheticalPrice = reachRank >= 0
         ? calculateHypotheticalPrice(insight?.product, insight?.bestReach)
@@ -14934,7 +15682,7 @@
     }
 
     for (const [parent, entries] of grouped.entries()) {
-      entries.sort((a, b) => compareDealSortEntries(a, b, sortMode));
+      entries.sort((a, b) => compareDealSortEntries(a, b, sortMode, lowestFirst));
 
       for (const entry of entries) {
         parent.appendChild(entry.node);
@@ -15630,18 +16378,11 @@
     URL.revokeObjectURL(url);
   }
 
-  function historyChipLabel(record, cnyRate = null) {
-    if (!hasEffectiveDiscount(record)) return "无折扣记录";
-    const compareCurrent = safeNumber(record?.dlwatcherCurrentPrice);
-    const isAtLowest =
-      typeof compareCurrent === "number" &&
-      typeof record?.lowestPrice === "number" &&
-      Math.abs(compareCurrent - record.lowestPrice) < 0.01;
-    const lowestPrice = safeNumber(record?.lowestPrice);
-    const money = Number.isFinite(lowestPrice)
-      ? cartFrameLocalizedMoney(lowestPrice, cnyRate)
-      : toYen(record?.lowestPrice);
-    return `${isAtLowest ? "新史低" : "史低"} ${money}`;
+  function historyChipLabel(record, cnyRate = null, currentPrice = undefined, product = null) {
+    const history = historyPricePresentation(record, currentPrice ?? record?.currentPrice, product);
+    if (!Number.isFinite(history.lowest)) return "暂无史低数据";
+    const money = cartFrameLocalizedMoney(history.lowest, cnyRate);
+    return `史低 ${money}${history.status === "现价未确认" ? "" : ` · ${history.status}`}`;
   }
 
   function renderPriceCard(record, host) {
@@ -15705,14 +16446,9 @@
       return;
     }
 
-    const compareCurrent =
-      typeof record.dlwatcherCurrentPrice === "number"
-        ? record.dlwatcherCurrentPrice
-        : undefined;
-    const isAtLowest =
-      typeof compareCurrent === "number" &&
-      typeof record.lowestPrice === "number" &&
-      Math.abs(compareCurrent - record.lowestPrice) < 0.01;
+    const currentProduct = dealInsightById.get(String(record.rjCode || "").toUpperCase())?.product;
+    const compareCurrent = safeNumber(currentProduct?.price) ?? safeNumber(record.currentPrice);
+    const isAtLowest = isRecordNewLowest(record, compareCurrent, currentProduct);
 
     const text = document.createElement("span");
     text.className = "dltracker-chip-text";
@@ -15730,6 +16466,8 @@
     text.textContent = historyChipLabel(
       record,
       currencyRateFromProducts([chipInsight?.product]),
+      compareCurrent,
+      currentProduct,
     );
     chip.appendChild(text);
 
@@ -15996,9 +16734,9 @@
 
 
   async function enhanceCartItems() {
-    document.querySelector(".dltracker-deal-planner")?.remove();
     removeStaleCartEnhancements();
     injectBuyLaterSortToggle();
+    injectDealPlanner();
 
     const items = getCartItems();
     if (!items.length) return;
@@ -16066,6 +16804,7 @@
 
     await sortBuyLaterItems();
     injectCartLanguageEntries();
+    injectSelectedPlannerChoices();
   }
 
   function queueCartBootstrap() {
@@ -16085,6 +16824,7 @@
     if (!isCartPage(currentUrl)) return false;
     removeStaleCartEnhancements();
     ensureAccountReadFab();
+    injectSelectedPlannerChoices();
     const cartSnapshot = cartSnapshotFromRoot(document);
     const nextFingerprint = cartSnapshotFingerprint(cartSnapshot);
     const hadFingerprint = Boolean(lastCartSnapshotFingerprint);
@@ -16187,6 +16927,7 @@
       `.${UI_CLASSNAME}`,
       ".dltracker-browse-controls",
       ".dltracker-deal-planner",
+      ".dltracker-plan-selection",
       ".dltracker-cart-diagnostic",
       ".dltracker-deal-toast",
       ".dltracker-mobile-product-host",
@@ -16233,7 +16974,10 @@
       return;
     }
     injectStyle();
-    document.querySelector(".dltracker-deal-planner")?.remove();
+    if (!isCartPage(url)) {
+      document.querySelector(".dltracker-deal-planner")?.remove();
+      document.querySelectorAll(".dltracker-plan-selection").forEach((node) => node.remove());
+    }
     ensureAccountReadFab();
     if (isCartPage(url)) refreshAccountReadFabs();
     if (isProductPage(url) || isCartPage(url)) {
@@ -16279,6 +17023,7 @@
     }
     await enhanceDealInsights();
     if (cartHistoryTask) await cartHistoryTask;
+    if (isCartPage(url)) injectDealPlanner();
   }
 
   function injectStyle() {
@@ -16772,7 +17517,7 @@ dl > .dltracker-browse-analysis-host {
 
 .dltracker-browse-analysis-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) max-content;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
   gap: 2px;
   width: 100%;
@@ -16781,23 +17526,25 @@ dl > .dltracker-browse-analysis-host {
 
 .dltracker-browse-analysis-frame {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 2px;
   min-width: 0;
   max-width: 100%;
-  min-height: 23px;
-  padding: 2px 3px;
+  min-height: 32px;
+  padding: 4px 5px;
   border: 1px solid #d4dee4;
   border-radius: 5px;
   box-sizing: border-box;
   color: #40515b;
   background: #fff;
   font: inherit;
-  line-height: 1.15;
-  text-align: center;
+  font-size: 10px;
+  line-height: 1.4;
+  text-align: left;
   text-decoration: none;
-  white-space: nowrap;
+  white-space: normal;
   overflow: hidden;
 }
 
@@ -16815,6 +17562,8 @@ dl > .dltracker-browse-analysis-host {
 
 .dltracker-browse-analysis-trend {
   padding-inline: 5px;
+  grid-column: 1 / -1;
+  min-height: 22px;
 }
 
 button.dltracker-browse-analysis-frame,
@@ -16832,13 +17581,36 @@ a.dltracker-browse-analysis-frame {
 }
 
 .dltracker-browse-analysis-amount {
-  display: none;
+  display: inline;
+  font-weight: 700;
 }
 
-@container (min-width: 320px) {
-  .dltracker-browse-analysis-amount {
-    display: inline;
+@container (max-width: 239px) {
+  .dltracker-browse-analysis-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.dltracker-price-note {
+  flex: 1 0 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.dltracker-conditional-price {
+  border-style: dashed !important;
+  background: #fff8eb !important;
+  color: #77511a !important;
+}
+
+.dltracker-lowest-first-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
 }
 
 .dltracker-browse-analysis-off {
@@ -17982,7 +18754,7 @@ a.dltracker-browse-analysis-frame {
 
 .dltracker-cart-deal-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) max-content max-content;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   align-items: stretch;
   gap: 5px;
   width: 100%;
@@ -17993,6 +18765,7 @@ a.dltracker-browse-analysis-frame {
   min-width: 0;
   min-height: 32px;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 4px;
@@ -18369,7 +19142,10 @@ a.dltracker-cart-deal-frame:focus-visible {
 .dltracker-deal-planner {
   position: fixed;
   right: 22px;
-  bottom: 22px;
+  bottom: 80px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
   z-index: 2147483000;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #2d3748;
@@ -18385,7 +19161,8 @@ a.dltracker-cart-deal-frame:focus-visible {
 }
 
 .dltracker-planner-launcher {
-  float: right;
+  order: 2;
+  flex-shrink: 0;
   border: none;
   border-radius: 999px;
   padding: 11px 19px;
@@ -18401,8 +19178,9 @@ a.dltracker-cart-deal-frame:focus-visible {
 }
 
 .dltracker-planner-panel {
+  order: 1;
   width: min(720px, calc(100vw - 32px));
-  max-height: min(820px, calc(100vh - 90px));
+  max-height: min(820px, calc(100vh - 150px));
   margin-bottom: 12px;
   display: flex;
   flex-direction: column;
@@ -18436,10 +19214,54 @@ a.dltracker-cart-deal-frame:focus-visible {
 .dltracker-planner-result {
   padding: 14px 16px;
   overflow-y: auto;
+  min-height: 0;
+  overflow-wrap: anywhere;
 }
 
 .dltracker-planner-body {
   border-bottom: 1px solid #e2e8f0;
+  flex: 0 0 auto;
+  max-height: 35vh;
+}
+
+.dltracker-plan-selection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  clear: both;
+  padding: 8px 0;
+  font-size: 13px;
+  color: #276749;
+  cursor: pointer;
+}
+
+.dltracker-plan-selection input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #276749;
+}
+
+.dltracker-selected-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.dltracker-selected-plan > summary {
+  cursor: pointer;
+  padding: 12px 4px;
+  font-weight: 700;
+}
+
+.dltracker-selected-plan + .dltracker-selected-plan {
+  border-top: 1px solid #e2e8f0;
+}
+
+.dltracker-selected-summary {
+  margin: 0 0 8px;
+  font-weight: 700;
 }
 
 .dltracker-planner-result:empty {
@@ -18628,39 +19450,12 @@ a.dltracker-cart-deal-frame:focus-visible {
 
 @media (max-width: 900px) {
   .dltracker-cart-deal-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    grid-template-rows: auto auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 4px;
     row-gap: 1px;
     padding: 3px 0;
     border-top: 1px solid #edf1f3;
     border-bottom: 1px solid #edf1f3;
-  }
-
-  .dltracker-cart-reach {
-    grid-column: 1 / 4;
-    grid-row: 1;
-  }
-
-  .dltracker-cart-history {
-    grid-column: 1 / 4;
-    grid-row: 2;
-  }
-
-  .dltracker-cart-platform {
-    grid-column: 4 / 7;
-    grid-row: 2;
-    border-left: 1px solid #e5ebee;
-  }
-
-  .dltracker-cart-status {
-    grid-column: 4 / 6;
-    grid-row: 1;
-  }
-
-  .dltracker-cart-trend {
-    grid-column: 6;
-    grid-row: 1;
   }
 
   .dltracker-cart-deal-frame {
@@ -18807,12 +19602,12 @@ a.dltracker-cart-deal-frame:focus-visible {
 
   .dltracker-deal-planner {
     right: 10px;
-    bottom: 10px;
+    bottom: 70px;
   }
 
   .dltracker-planner-panel {
     width: calc(100vw - 20px);
-    max-height: calc(100vh - 70px);
+    max-height: calc(100vh - 150px);
   }
 
   .dltracker-planner-grid,
@@ -18904,6 +19699,10 @@ a.dltracker-cart-deal-frame:focus-visible {
     window.addEventListener("pageshow", restoreBrowseStateOnPageShow);
     window.addEventListener("pagehide", () => releaseAccountIndexLock());
     window.addEventListener("storage", (event) => {
+      if (event.key === DEAL_CACHE_STORAGE_KEY) {
+        refreshSelectedPlanner();
+        return;
+      }
       if (event.key === ACCOUNT_INDEX_STORAGE_KEY) {
         const index = loadAccountIndex();
         refreshAccountInformationPanels();
