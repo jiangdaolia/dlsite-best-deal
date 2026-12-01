@@ -2,7 +2,9 @@
 
 这是 [jiangdaolia/dlsite-best-deal](https://github.com/jiangdaolia/dlsite-best-deal) 的改进 fork，保留 [syoius/dlTracker4TamperMonkey](https://github.com/syoius/dlTracker4TamperMonkey) 和 [Cassandra-fox/dlTracker](https://github.com/Cassandra-fox/dlTracker) 的署名与 MIT 许可证。历史价格来源为 [DLwatcher](https://dlwatcher.com/)。
 
-## v0.7.2 开发版
+价格、语言比较与分单购买优化由 [Reyanna0o0](https://github.com/Reyanna0o0) 贡献；提交记录保留贡献者署名。
+
+## v0.7.3 开发版
 
 本次变更尚未发布 Release。测试安装请使用当前分支的 [主脚本](userscript/dl-price-tracker.user.js)（Raw / 下载后交给 Tampermonkey、Violentmonkey 或兼容用户脚本的浏览器安装）。
 
@@ -11,6 +13,7 @@
 ## 本次改进
 
 - **紧凑价格**：沿用当前价、绿色史低与 OFF、蓝色趋势按钮的布局。主价格区只显示平台价格，优惠券表由“显示可用优惠券”开关控制，默认收起。
+- **按钮适配**：详情购买栏的价格和趋势按钮等宽对齐，史低与 OFF 优先同行；手机端扩大可点区域，列表与购物车保持紧凑布局。
 - **史低优先**：浏览、收藏和稍后再买提供独立的“优先显示史低作品”开关；确有降价记录且当前达到同语言史低的作品在前，曾有折扣但当前未达史低的作品随后，没有可用历史或折扣记录的作品放在最后。
 - **多选分单**：在购物车和稍后再买勾选具体作品，点击“分单建议”。根据当前账号的官方优惠券和作品、活动信息，列出每单作品、活动、券及应付金额，并提供合法的单笔备选。作品列表仿照购物车显示封面与名称，购买判断与券后金额统一在这里查看。
 - **整单适用**：一单使用某张券时，全部作品都必须适用；不适用作品不能混入或用于凑门槛。券的剩余次数和活动组合条件参与计算。

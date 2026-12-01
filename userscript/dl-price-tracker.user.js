@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         DLsite 最优买法 + 史低
 // @namespace    https://github.com/jiangdaolia/dlsite-best-deal
-// @version      0.7.2
+// @version      0.7.3
 // @description  在 DLsite 页面显示平台现价与史低、比较语言版本，并按官方优惠券提供分单建议
-// @author       Syoius & Cassandra-fox; coupon insights maintained by jiangdaolia
+// @author       Syoius & Cassandra-fox; coupon insights maintained by jiangdaolia; purchasing improvements by Reyanna0o0
 // @license      MIT
 // @match        https://www.dlsite.com/*
 // @run-at       document-idle
@@ -31,7 +31,7 @@
   // derived from Cassandra-fox/dlTracker. See README and LICENSE for details.
 
   const APP_NAME = "DL Price Tracker";
-  const APP_VERSION = "0.7.2";
+  const APP_VERSION = "0.7.3";
   const saleHistoryRequests = new Map();
   const SALE_HISTORY_NOT_FOUND_TTL_MS = 10 * 60 * 1000;
 
@@ -116,6 +116,10 @@
   const MAX_PRODUCT_METADATA_BATCH = 100;
   const MAX_PRODUCT_METADATA_ENTRIES = 2000;
   const RELEASE_NOTES = {
+    "0.7.3": [
+      "详情购买栏中的当前价、史低与趋势按钮恢复等宽对齐，历史折扣优先与价格同行",
+      "手机端价格和语言比较按钮增大触控区域，窄屏自动换行，不影响桌面列表的紧凑布局",
+    ],
     "0.7.2": [
       "修复官网重绘价格后价签丢失或分单建议未及时失效的问题",
       "历史来源切换时隔离旧最低价，避免原作历史混入其他语言；最低价与当时原价和折扣成对保留",
@@ -9243,9 +9247,9 @@
     });
   }
 
-  function createCompactPriceTags(record, insight = null, { loading = false } = {}) {
+  function createCompactPriceTags(record, insight = null, { loading = false, context = "compact" } = {}) {
     const card = document.createElement("div");
-    card.className = `${UI_CLASSNAME} dltracker-compact-prices`;
+    card.className = `${UI_CLASSNAME} dltracker-compact-prices${context === "detail" ? " dltracker-detail-prices" : ""}`;
     const id = String(record?.rjCode || insight?.product?.id || "").toUpperCase();
     if (id) card.dataset.productId = id;
     const product = insight?.product;
@@ -16621,7 +16625,10 @@
       return;
     }
     host.querySelector(`.${UI_CLASSNAME}`)?.remove();
-    host.appendChild(createCompactPriceTags(record, insight));
+    const card = createCompactPriceTags(record, insight, {
+      context: isProductPage(location.href) ? "detail" : "compact",
+    });
+    host.insertBefore(card, host.querySelector(":scope > .dltracker-language-entry-detail"));
   }
 
   function renderLoadingCard(host) {
@@ -16635,7 +16642,11 @@
       return;
     }
     host.querySelector(`.${UI_CLASSNAME}`)?.remove();
-    host.appendChild(createCompactPriceTags(null, null, { loading: true }));
+    const card = createCompactPriceTags(null, null, {
+      loading: true,
+      context: isProductPage(location.href) ? "detail" : "compact",
+    });
+    host.insertBefore(card, host.querySelector(":scope > .dltracker-language-entry-detail"));
   }
 
   async function enhanceProductPage() {
@@ -17597,6 +17608,19 @@ dl > .dltracker-browse-analysis-host {
 
 .dltracker-language-entry-detail {
   margin-top: 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dltracker-language-entry-detail .dltracker-language-entry-button {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 30px;
+  font-size: 13px;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .dltracker-browse-analysis-grid {
@@ -18854,6 +18878,67 @@ a.dltracker-browse-analysis-frame {
 .${UI_CLASSNAME}.dltracker-compact-prices .dltracker-chip-normal { background: #2f7e49; }
 .${UI_CLASSNAME}.dltracker-compact-prices .dltracker-compact-trend { background: #2463eb; }
 .${UI_CLASSNAME}.dltracker-compact-prices .dltracker-off-badge { font-size: 11px; }
+
+.${UI_CLASSNAME}.dltracker-compact-prices.dltracker-detail-prices {
+  width: 100%;
+  margin: 10px 0 0;
+}
+
+.${UI_CLASSNAME}.dltracker-detail-prices .dltracker-chip,
+.${UI_CLASSNAME}.dltracker-detail-prices .dltracker-btn {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+}
+
+.${UI_CLASSNAME}.dltracker-compact-prices.dltracker-detail-prices .dltracker-history-chip {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.${UI_CLASSNAME}.dltracker-detail-prices .dltracker-off-badge {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 详情购买栏占满自身宽度；列表与购物车保留按内容收紧的价格列。 */
+.dltracker-mobile-product-host .${UI_CLASSNAME}.dltracker-detail-prices .dltracker-chip,
+.dltracker-mobile-product-host .${UI_CLASSNAME}.dltracker-detail-prices .dltracker-btn,
+.dltracker-mobile-product-host .dltracker-language-entry-detail .dltracker-language-entry-button {
+  min-height: 44px;
+}
+
+@media (max-width: 768px), (hover: none) and (pointer: coarse) {
+  .${UI_CLASSNAME}.dltracker-compact-prices .dltracker-history-chip,
+  .${UI_CLASSNAME}.dltracker-compact-prices .dltracker-compact-trend,
+  .${UI_CLASSNAME}.dltracker-detail-prices .dltracker-chip {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .dltracker-language-entry .dltracker-language-entry-button {
+    min-height: 44px !important;
+    min-width: 44px !important;
+    max-width: 100% !important;
+  }
+
+  .dltracker-language-entry-cart.is-mobile-text {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .dltracker-language-entry-cart.is-mobile-text .dltracker-language-entry-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 4px;
+    box-sizing: border-box;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 
 .dltracker-cart-layout:empty,
 .dltracker-browse-analysis:empty { display: none; }

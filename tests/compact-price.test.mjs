@@ -87,6 +87,41 @@ class Element {
   fire(type) { this.listeners.get(type)?.({ preventDefault() {}, stopPropagation() {} }); }
 }
 
+test("详情价格独立标记，读取与重绘保留原生宿主和语言按钮顺序", () => {
+  const location = { href: "detail" };
+  const globals = {
+    document: { createElement: tag => new Element(tag) },
+    UI_CLASSNAME: "dltracker", location,
+    isCartPage: () => false, isProductPage: href => href === "detail",
+    browseRecordById: new Map(), dealInsightById: new Map(),
+  };
+  const api = load([
+    "historyPricePresentation", "createCompactPriceTags", "renderPriceCard", "renderLoadingCard",
+  ], globals);
+  const host = new Element("div", "work_buy_container");
+  const native = new Element("strong", "native-price");
+  native.textContent = "1,540 JPY";
+  const languageEntry = new Element("div", "dltracker-language-entry-detail");
+  languageEntry.appendChild(new Element("button", "dltracker-language-entry-button"));
+  host.append(native, languageEntry);
+  api.renderLoadingCard(host);
+  assert.equal(host.children[1].classList.contains("dltracker-detail-prices"), true);
+  assert.equal(host.children[2], languageEntry);
+  const record = { rjCode: "RJ100001", currentPrice: 1540, lowestPrice: 1408, regularPrice: 1760, discountRate: 20 };
+  for (let repeat = 0; repeat < 2; repeat += 1) {
+    api.renderPriceCard(record, host);
+    assert.equal(host.children.length, 3);
+    assert.equal(host.children[0], native);
+    assert.equal(host.children[1].classList.contains("dltracker-detail-prices"), true);
+    assert.equal(host.children[2], languageEntry);
+    assert.equal(host.className, "work_buy_container", "不要把原生购买栏标成助手UI");
+  }
+  assert.equal(api.createCompactPriceTags(record).classList.contains("dltracker-detail-prices"), false);
+  location.href = "browse";
+  api.renderPriceCard(record, host);
+  assert.equal(host.children[1].classList.contains("dltracker-detail-prices"), false);
+});
+
 test("现价读取隔离注入的日元与史低，保留原生折后价及真实零元", () => {
   const document = new Element("body");
   const price = new Element("div", "work_price");
