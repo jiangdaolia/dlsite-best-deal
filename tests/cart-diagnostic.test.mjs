@@ -113,6 +113,63 @@ test("购物车快照在分区前排除隐藏副本", () => {
   );
 });
 
+test("真实快照沿用实际译者 SKU，助手筛选不丢选品，原站移除仍排除", () => {
+  const item = ({ child = "RJ01248673", filtered = false, hidden = false, removed = false, style = "", ariaHidden = "" } = {}) => {
+    const detail = {
+      textContent: "测试作品",
+      getAttribute: () => `/girls/work/=/product_id/RJ01248672.html?translation=${child}`,
+      closest: () => null,
+    };
+    return {
+      hidden,
+      area: "later",
+      closest() { return this; },
+      classList: { contains: (name) => name === "_removed" ? removed
+        : name === "dltracker-buy-later-filtered-out" && filtered },
+      getAttribute(name) {
+        return { "data-workno": "RJ01248672", style, "aria-hidden": ariaHidden }[name] || null;
+      },
+      querySelector(selector) {
+        if (selector.includes("link_delete")) return null;
+        if (selector.includes("product_id/") || selector.includes("work_name")) return detail;
+        return null;
+      },
+      querySelectorAll: () => [detail],
+    };
+  };
+  const nodes = [
+    item({ child: "RJ01248673", filtered: true }),
+    item({ child: "RJ01252880", filtered: true, hidden: true }),
+    item({ child: "RJ01248675", removed: true, filtered: true }),
+    item({ child: "RJ01248676", style: "display:none", filtered: true }),
+    item({ child: "RJ01248677", ariaHidden: "true", filtered: true }),
+    item({ child: "RJ01248678", hidden: true }),
+  ];
+  const scope = {
+    URL,
+    isValidProductCode: (id) => /^[RBV]J\d{6,}$/.test(id || ""),
+    cartProductArea: (node) => node.area,
+    cartCurrentPriceFromNode: () => 600,
+    cartRegularPriceFromNode: () => null,
+    lastCnyPriceFromText: () => NaN,
+    dealPlainText: (value) => String(value || ""),
+    dealNumber: (value, fallback = 0) => value == null ? fallback : Number(value),
+  };
+  vm.runInNewContext([
+    "cartSkuFromSignals", "concreteCartProductId", "extractRjCodeFromCartItem",
+    "isHiddenOrRemovedCartItem", "nativePriceText", "cartProductsFromRoot", "cartSnapshotFromRoot",
+    "normalizeSelectedPlanIds", "selectedPlannerProducts",
+  ].map(functionSource).join("\n") + `
+    globalThis.snapshot = cartSnapshotFromRoot;
+    globalThis.selected = selectedPlannerProducts;
+  `, scope);
+  const snapshot = scope.snapshot({ querySelectorAll: () => nodes });
+  assert.deepEqual(Array.from(snapshot.later, (product) => product.id), ["RJ01248673", "RJ01252880"]);
+  const chosen = scope.selected(snapshot, ["RJ01252880", "RJ01248673"]);
+  assert.deepEqual(Array.from(chosen, (product) => product.id), ["RJ01252880", "RJ01248673"]);
+  assert.equal(snapshot.active.length, 0);
+});
+
 test("诊断构建器不读取整页 HTML、Cookie 或请求头", () => {
   const diagnosticSource = functionSource("buildCartDiagnostic");
   assert.doesNotMatch(diagnosticSource, /outerHTML|innerHTML|document\.cookie/i);

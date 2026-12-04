@@ -32,7 +32,7 @@ function sandbox(extra = {}) {
     ...extra,
   };
   vm.runInNewContext(`const saleHistoryRequests = new Map();
-    ${["parseTranslationInfo", "saleHistoryDate", "saleHistoryTargetFromProduct", "resolveSaleHistoryTarget", "extractSaleHistory", "summarizeSaleHistory", "getSaleHistory", "upsertPriceRecord"]
+    ${["parseTranslationInfo", "saleHistoryDate", "saleHistoryTargetFromProduct", "resolveSaleHistoryTarget", "extractSaleHistory", "summarizeSaleHistory", "getSaleHistory", "priceRecordSourceCode", "upsertPriceRecord"]
       .map(functionSource).join("\n")}
     globalThis.api = { extractSaleHistory, summarizeSaleHistory, getSaleHistory, upsertPriceRecord,
       saleHistoryTargetFromProduct, resolveSaleHistoryTarget };`, box);
@@ -155,9 +155,10 @@ test("只存历史的记录日后补价不会变NaN，也不覆盖收藏状态",
 });
 
 test("各入口使用可点击按钮，正常史低和已购补价都会保存历史", () => {
-  assert.match(functionSource("renderBrowseCardAnalysis"), /onActivate: \(\) => openSaleHistoryDialog\(id, record, insight\?\.product\)/);
-  assert.match(functionSource("renderCartDealLayout"), /onActivate: \(\) => openSaleHistoryDialog/);
-  assert.match(functionSource("renderPriceCard"), /chip\.type = "button"[\s\S]*openSaleHistoryDialog/);
+  for (const name of ["renderBrowseCardAnalysis", "renderCartDealLayout", "renderPriceCard"]) {
+    assert.match(functionSource(name), /createCompactPriceTags\(/);
+  }
+  assert.match(functionSource("createCompactPriceTags"), /history\.type = "button"[\s\S]*openSaleHistoryDialog/);
   assert.match(functionSource("fetchPriceFromDlwatcher"), /saleHistory: extractSaleHistory/);
   assert.match(functionSource("persistPurchasedLowest"), /input\.saleHistory = item\.saleHistory/);
   assert.match(functionSource("renderSaleHistory"), /不代表全年次数/);

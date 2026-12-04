@@ -129,7 +129,7 @@ test("浏览排序在本地存储写入失败时仍保留当页选择", () => {
   };
   vm.runInNewContext(
     `const BROWSE_SORT_MODE_NATIVE = "native";
-    const BUY_LATER_SORT_MODE_REACH = "reach";
+    const BUY_LATER_SORT_MODE_DISCOUNT = "discount";
     const BUY_LATER_SORT_MODE_PRICE = "price";
     const BUY_LATER_SORT_MODE_PLATFORM_EXPIRY = "platform-expiry";
     const BROWSE_SORT_MODE_STORAGE_KEY = "browse-sort";
@@ -143,7 +143,7 @@ test("浏览排序在本地存储写入失败时仍保留当页选择", () => {
     sandbox,
   );
 
-  assert.equal(sandbox.getMode(), "reach");
+  assert.equal(sandbox.getMode(), "discount");
   sandbox.setMode("price");
   assert.equal(sandbox.getMode(), "price");
 });
@@ -167,8 +167,10 @@ test("浏览列表与稍后再买提供平台折扣失效时间排序", () => {
   const laterSort = functionSource("sortBuyLaterItems");
   assert.match(browseSource, /平台折扣失效时间/);
   assert.match(laterControls, /平台折扣失效时间/);
-  assert.match(browseSort, /platformDiscountExpiry: platformDiscountExpiryMillis\(insight\?\.product\)/);
-  assert.match(laterSort, /platformDiscountExpiry = platformDiscountExpiryMillis\(insight\?\.product\)/);
+  assert.match(browseSort, /const product = officialSortProduct\(node, insight\?\.product\)/);
+  assert.match(laterSort, /const product = officialSortProduct\(owner, insight\?\.product\)/);
+  assert.match(browseSort, /platformDiscountExpiry: platformDiscountExpiryMillis\(product\)/);
+  assert.match(laterSort, /platformDiscountExpiry = platformDiscountExpiryMillis\(product\)/);
 });
 
 test("浏览控制区可以持久隐藏已购买作品并与凑单筛选合并", () => {
@@ -501,74 +503,21 @@ test("购物车底部推荐卡显示分析但不作为购物车作品", () => {
   assert.doesNotMatch(functionSource("cartProductsFromRoot"), /cartRecommendation/);
 });
 
-test("普通作品卡在标签后使用三框和简洁优惠行", () => {
+test("浏览价格靠近原生价格，优惠信息保留独立下方宿主", () => {
   const hostSource = functionSource("ensureBrowseAnalysisHost");
-  const renderSource = functionSource("renderBrowseCardAnalysis");
-  const frameSource = functionSource("createBrowseAnalysisFrame");
-  const stackSource = functionSource("shouldStackBrowseAnalysis");
-  assert.match(functionSource("findBrowseTagAnchor"), /\.work_genre/);
-  assert.match(functionSource("findBrowseTagAnchor"), /\.work_labels/);
   assert.match(hostSource, /anchor\.insertAdjacentElement\("afterend", host\)/);
   assert.match(hostSource, /parent\.appendChild\(host\)/);
-  assert.match(renderSource, /label: "本次"/);
-  assert.match(renderSource, /label: "史低"/);
-  assert.match(renderSource, /label: "趋势"/);
-  assert.match(renderSource, /cartLocalizedMoney\(reachPrice, cnyRate\)/);
-  assert.match(renderSource, /cartLocalizedMoney\(lowestPrice, cnyRate\)/);
-  assert.match(renderSource, /dltracker-browse-analysis-amount/);
-  assert.match(renderSource, /可用优惠券：/);
-  assert.match(renderSource, /平台活动：/);
-  assert.match(renderSource, /dltracker-browse-analysis-offer-group/);
-  assert.match(renderSource, /dltracker-browse-analysis-offer-item/);
-  assert.match(renderSource, /const stacked = shouldStackBrowseAnalysis\(\)/);
-  assert.match(renderSource, /stacked \? " is-stacked" : ""/);
-  assert.match(stackSource, /isTouchPath\(location\.href\)/);
-  assert.match(stackSource, /\(hover: none\) and \(pointer: coarse\)/);
-  assert.match(stackSource, /maxTouchPoints/);
-  assert.match(frameSource, /dltracker-browse-analysis-frame/);
-  assert.match(
-    source,
-    /\.dltracker-browse-analysis-grid \{[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\) max-content/,
-  );
-  assert.match(
-    source,
-    /\.dltracker-browse-analysis \{[\s\S]*?font-size: 8px/,
-  );
-  assert.match(source, /\.dltracker-browse-analysis-trend \{\s*padding-inline: 5px/);
-  assert.match(source, /\.dltracker-browse-analysis-host \{[\s\S]*?container-type: inline-size/);
-  assert.match(source, /\.dltracker-browse-analysis-host \{[\s\S]*?overflow: hidden/);
-  const hostLayoutRule = source.match(
-    /\.n_work_item > \.dltracker-browse-analysis-host,\s*dl > \.dltracker-browse-analysis-host \{([^}]*)\}/,
-  )?.[1] || "";
-  assert.match(hostLayoutRule, /width: auto/);
-  assert.match(hostLayoutRule, /align-self: stretch/);
-  assert.doesNotMatch(hostLayoutRule, /margin-(?:left|right)/);
-  assert.doesNotMatch(hostLayoutRule, /padding-(?:left|right)/);
-  assert.match(source, /\.dltracker-browse-analysis-amount \{\s*display: none/);
-  assert.match(
-    source,
-    /@container \(min-width: 320px\) \{\s*\.dltracker-browse-analysis-amount \{\s*display: inline/,
-  );
-  assert.match(
-    source,
-    /\.\$\{UI_CLASSNAME\}\.dltracker-browse-analysis\.is-stacked \{\s*margin: 2px 0 12px/,
-  );
-  assert.match(
-    source,
-    /\.dltracker-browse-analysis\.is-stacked \.dltracker-browse-analysis-grid \{\s*grid-template-columns: minmax\(0, 1fr\)/,
-  );
-  assert.match(
-    source,
-    /\.dltracker-browse-analysis-offers \{[\s\S]*?flex-wrap: wrap[\s\S]*?overflow-wrap: normal/,
-  );
-  assert.match(
-    source,
-    /\.dltracker-browse-analysis-offer-group \{[\s\S]*?flex-wrap: wrap/,
-  );
-  assert.match(
-    source,
-    /\.dltracker-browse-analysis-offer-group strong,\s*\.dltracker-browse-analysis-offer-item \{[\s\S]*?white-space: normal;[\s\S]*?overflow-wrap: anywhere/,
-  );
+  const renderSource = functionSource("renderBrowseCardAnalysis");
+  assert.match(renderSource, /ensureBrowsePriceRenderHost\(owner\)\.replaceChildren\(compact\)/);
+  assert.match(renderSource, /isCouponDetailsEnabled\(\)/);
+  assert.match(renderSource, /appendCartCouponTable\(layout, insight\)/);
+  assert.doesNotMatch(renderSource, /openReachDialog|凑单条件|单买可用|距史低/);
+  const tags = functionSource("createCompactPriceTags");
+  assert.match(tags, /dltracker-chip-current/);
+  assert.match(tags, /dltracker-chip-normal/);
+  assert.match(tags, /dltracker-off-badge/);
+  assert.match(tags, /查看价格趋势/);
+  assert.match(source, /\.dltracker-compact-prices[\s\S]*?max-width: 100%/);
 });
 
 test("移动作品卡布局按路由和输入方式判断而不是固定像素", () => {

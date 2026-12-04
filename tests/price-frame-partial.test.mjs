@@ -34,6 +34,8 @@ function loadMoneySandbox() {
     ${functionSource("cartLocalizedMoney")}
     ${functionSource("cartFrameLocalizedMoney")}
     ${functionSource("dealMoney")}
+    ${functionSource("isSameLanguageHistoryRecord")}
+    ${functionSource("historyPricePresentation")}
     ${functionSource("historyChipLabel")}
     globalThis.format = {
       cartLocalizedMoney,
@@ -67,42 +69,41 @@ function loadReasonSandbox() {
   return sandbox.reason;
 }
 
-test("所有金额格式化统一为 人民币/日元 斜杠格式", () => {
+test("金额以日元计价，人民币换算统一标为估算", () => {
   const format = loadMoneySandbox();
   const rate = 16.23 / 385;
-  assert.equal(format.dealMoney(385, rate), "16.23元/385円");
-  assert.equal(format.cartLocalizedMoney(1078, 45.43 / 1078), "45.43元/1,078円");
-  assert.equal(format.cartFrameLocalizedMoney(1078, 45.43 / 1078), "45.43元/1,078円");
+  assert.equal(format.dealMoney(385, rate), "385円 ≈16.23元");
+  assert.equal(format.cartLocalizedMoney(1078, 45.43 / 1078), "1,078円 ≈45.43元");
+  assert.equal(format.cartFrameLocalizedMoney(1078, 45.43 / 1078), "1,078円 ≈45.43元");
   assert.equal(format.dealMoney(385), "385円");
   assert.equal(format.cartLocalizedMoney(1078), "1,078円");
   assert.doesNotMatch(functionSource("cartLocalizedMoney"), /元（/);
   assert.doesNotMatch(functionSource("dealMoney"), /円｜/);
 });
 
-test("史低 chip 输出 标签 人民币/日元，缺汇率时降级为日元", () => {
+test("史低标签区分持平与新低，不用第三方旧现价判定", () => {
   const format = loadMoneySandbox();
   const record = { lowestPrice: 79, regularPrice: 110, discountRate: 28 };
   const rate = 3.44 / 79;
-  assert.equal(format.historyChipLabel(record, rate), "史低 3.44元/79円");
+  assert.equal(format.historyChipLabel(record, rate), "史低 79円 ≈3.44元");
   assert.equal(format.historyChipLabel(record), "史低 79円");
   assert.equal(
-    format.historyChipLabel({ ...record, dlwatcherCurrentPrice: 79 }, rate),
-    "新史低 3.44元/79円",
+    format.historyChipLabel({ ...record, dlwatcherCurrentPrice: 79 }, rate, 110),
+    "史低 79円 ≈3.44元 · 距史低 +31円",
   );
-  assert.equal(format.historyChipLabel({ lowestPrice: 79 }), "无折扣记录");
+  assert.equal(format.historyChipLabel(record, rate, 79), "史低 79円 ≈3.44元 · 持平史低");
+  assert.equal(format.historyChipLabel(record, null, 70), "史低 79円 · 新史低 · 比历史记录低 9円");
+  assert.equal(format.historyChipLabel({ lowestPrice: 79 }), "史低 79円 · 无折扣记录");
 });
 
-test("史低 chip 在 insight 到达后原位补人民币", () => {
+test("价格数据更新时复用紧凑渲染，不重新插入理论价", () => {
   const refreshSource = functionSource("refreshHistoryReachBadges");
-  assert.match(
-    refreshSource,
-    /\.dltracker-history-chip \.dltracker-chip-text/,
-  );
-  assert.match(refreshSource, /historyChipLabel\(/);
-  assert.match(refreshSource, /currencyRateFromProducts\(\[insight\?\.product\]\)/);
+  assert.match(refreshSource, /renderCartDealLayout\(/);
+  assert.match(refreshSource, /renderBrowseCardAnalysis\(/);
+  assert.doesNotMatch(refreshSource, /createBestReachBadge|createSingleBuyBadge/);
   const renderSource = functionSource("renderPriceCard");
-  assert.match(renderSource, /historyChipLabel\(/);
-  assert.match(renderSource, /browseRecordById\.set\(String\(record\.rjCode\)/);
+  assert.match(renderSource, /createCompactPriceTags\(/);
+  assert.match(renderSource, /browseRecordById\.set\(key, record\)/);
 });
 
 test("本次徽章使用 人民币/日元 价格", () => {

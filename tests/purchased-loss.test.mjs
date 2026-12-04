@@ -67,6 +67,7 @@ const coreSource = () =>
     functionSource("purchasedWorkTypeLabel"),
     functionSource("purchasedWorkTypeOf"),
     functionSource("purchasedMobileList"),
+    functionSource("nativePriceText"),
     functionSource("purchasedMobilePriceText"),
     functionSource("purchasedMobileWorkType"),
     functionSource("purchasedMobileRows"),
@@ -238,7 +239,7 @@ test("已购页从表格定位价格列并读出每一行的编号与实付", ()
   assert.equal(result.rows[0].href, "https://www.dlsite.com/girls/work/=/product_id/RJ01234567.html");
 });
 
-test("已购页史低标签写成「史低N JPY / M RMB」", () => {
+test("已购页史低标签标明人民币为估算", () => {
   const sandbox = makeSandbox(`${coreSource()}
     const PURCHASED_PAID_ATTRIBUTE = "data-dltracker-purchased-paid";
     const PURCHASED_PAID_CURRENCY_ATTRIBUTE = "data-dltracker-purchased-currency";
@@ -256,9 +257,9 @@ test("已购页史低标签写成「史低N JPY / M RMB」", () => {
     return [state.text, state.tone];
   };
   // 990 JPY × 0.0426 ≈ 42.17 RMB；标签里只给金额，贵/省由色调和悬浮提示表达。
-  assert.deepEqual(chip("RJ00000001", 1980), ["史低990 JPY / 42.17 RMB", "loss"]);
-  assert.deepEqual(chip("RJ00000002", 990), ["史低1980 JPY / 84.35 RMB", "win"]);
-  assert.deepEqual(chip("RJ00000003", 1500), ["史低1500 JPY / 63.90 RMB", "even"]);
+  assert.deepEqual(chip("RJ00000001", 1980), ["史低990 JPY ≈ 42.17 RMB", "loss"]);
+  assert.deepEqual(chip("RJ00000002", 990), ["史低1980 JPY ≈ 84.35 RMB", "win"]);
+  assert.deepEqual(chip("RJ00000003", 1500), ["史低1500 JPY ≈ 63.90 RMB", "even"]);
   assert.deepEqual(chip("RJ00000004", 1500), ["无史低数据", "unknown"]);
   assert.deepEqual(chip("RJ00000009", 1500), ["史低读取中…", "pending"]);
 });
@@ -275,7 +276,7 @@ test("已购页算不出人民币汇率时史低只显示日元", () => {
   assert.equal(state.tone, "loss");
   // 直接传入汇率时也按传入值换算。
   const withRate = sandbox.purchasedLowChipText({ id: "RJ00000001", paid: 1980 }, 0.0426);
-  assert.equal(withRate.text, "史低379 JPY / 16.15 RMB");
+  assert.equal(withRate.text, "史低379 JPY ≈ 16.15 RMB");
 });
 
 test("已购页史低只在点击按钮后才读取", () => {

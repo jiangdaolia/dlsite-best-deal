@@ -173,7 +173,7 @@ test("两张指定作品券会分配给各自适用的作品并拆单", () => {
   );
 });
 
-test("1200-400 可以加入不适用作品凑整单门槛", () => {
+test("1200-400 不能加入不适用作品凑整单门槛", () => {
   const result = optimizeDealPlan(
     [
       { id: "A", regularPrice: 800 },
@@ -192,12 +192,12 @@ test("1200-400 可以加入不适用作品凑整单门槛", () => {
     ],
   );
 
-  assert.equal(result.total, 900);
+  assert.equal(result.total, 1300);
   assert.deepEqual(
     Array.from(result.orders[0].lines, (line) => line.id).sort(),
     ["A", "B"],
   );
-  assert.deepEqual(Array.from(result.orders[0].targetIds), ["A"]);
+  assert.equal(result.orders[0].couponId, null);
 });
 
 test("理论满1200减400按等效折扣计算而不会把385円减成0", () => {
@@ -240,7 +240,7 @@ test("用券作品不计入三件时，求解器会避免破坏更便宜的整�
   assert.equal(result.orders[0].couponId, null);
 });
 
-test("仅目标作品恢复普通价时可保留其余作品的三件折扣", () => {
+test("全单适用约束不允许通过目标作品恢复原价绕过范围限制", () => {
   const items = ["A", "B", "C"].map((id) => ({
     id,
     regularPrice: 1000,
@@ -259,8 +259,8 @@ test("仅目标作品恢复普通价时可保留其余作品的三件折扣", ()
     },
   ]);
 
-  assert.equal(result.total, 1100);
-  assert.equal(result.orders[0].discount, 700);
+  assert.equal(result.total, 1200);
+  assert.equal(result.orders[0].couponId, null);
 });
 
 test("仅优惠一部时自动选择可省最多的适用作品", () => {
@@ -360,8 +360,8 @@ test("单笔报价不会为了使用多张券自动拆单", () => {
       { id: "CB", type: "percent", value: 50, eligibleIds: ["B"] },
     ],
   );
-  assert.equal(quote.total, 1400);
-  assert.equal(quote.couponId, "CB");
+  assert.equal(quote.total, 1800);
+  assert.equal(quote.couponId, null);
 });
 
 test("明确的空适用列表不会被误认为全作品适用", () => {

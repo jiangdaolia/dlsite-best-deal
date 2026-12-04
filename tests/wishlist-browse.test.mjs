@@ -66,7 +66,7 @@ test("收藏夹页排序默认保持 DLsite 原顺序，可手动开启", () => 
     location: { href: "https://www.dlsite.com/girls/mypage/wishlist" },
     localStorage,
     BROWSE_SORT_MODE_NATIVE: "native",
-    BUY_LATER_SORT_MODE_REACH: "reach",
+    BUY_LATER_SORT_MODE_DISCOUNT: "discount",
     BUY_LATER_SORT_MODE_PRICE: "price",
     BUY_LATER_SORT_MODE_PLATFORM_EXPIRY: "platform-expiry",
     BROWSE_SORT_MODE_STORAGE_KEY: "dltracker-browse-sort-mode",
@@ -84,7 +84,7 @@ test("收藏夹页排序默认保持 DLsite 原顺序，可手动开启", () => 
   );
   // 收藏夹默认保持原顺序（native），不重排用户精选列表。
   assert.equal(sandbox.getMode(), "native");
-  // 用户手动选了理论低价后，收藏夹单独记住该选择。
+  // 用户手动选了平台现价后，收藏夹单独记住该选择。
   sandbox.setMode("price");
   assert.equal(sandbox.getMode(), "price");
   assert.equal(
@@ -93,13 +93,13 @@ test("收藏夹页排序默认保持 DLsite 原顺序，可手动开启", () => 
   );
 });
 
-test("非收藏夹页排序默认仍是最高可达到折扣", () => {
+test("非收藏夹页排序默认按当前平台折扣", () => {
   const localStorage = makeLocalStorage();
   const sandbox = {
     location: { href: "https://www.dlsite.com/girls/search/=/keyword/RJ" },
     localStorage,
     BROWSE_SORT_MODE_NATIVE: "native",
-    BUY_LATER_SORT_MODE_REACH: "reach",
+    BUY_LATER_SORT_MODE_DISCOUNT: "discount",
     BUY_LATER_SORT_MODE_PRICE: "price",
     BUY_LATER_SORT_MODE_PLATFORM_EXPIRY: "platform-expiry",
     BROWSE_SORT_MODE_STORAGE_KEY: "dltracker-browse-sort-mode",
@@ -113,5 +113,5 @@ test("非收藏夹页排序默认仍是最高可达到折扣", () => {
      globalThis.getMode = getBrowseSortMode;`,
     sandbox,
   );
-  assert.equal(sandbox.getMode(), "reach");
+  assert.equal(sandbox.getMode(), "discount");
 });
