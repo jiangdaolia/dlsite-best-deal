@@ -9,6 +9,8 @@
 // @run-at       document-idle
 // @noframes
 // @grant        GM_xmlhttpRequest
+// @grant        GM.xmlHttpRequest
+// @inject-into  content
 // @connect      dlwatcher.com
 // @connect      data.jsdelivr.com
 // @connect      api.github.com
@@ -9128,7 +9130,10 @@
       const matchingRecord = (record?.sourceRjCode || record?.rjCode) === target.id ? record : null;
       if (overlay.isConnected) renderSaleHistory(body, history, matchingRecord, target);
     } catch (error) {
-      if (overlay.isConnected) body.textContent = `打折记录读取失败（${rjCode}）：${error instanceof Error ? error.message : String(error)}。可稍后重新点击史低查看。`;
+      if (overlay.isConnected) {
+        const message = String(error?.message || error).replace(/[。.!！]+$/, "");
+        body.textContent = `打折记录读取失败（${rjCode}）：${message}。${error?.code === "GM_API_UNAVAILABLE" ? "" : "可稍后重新点击史低查看。"}`;
+      }
     }
   }
 
@@ -9161,7 +9166,11 @@
       : Number.isFinite(lowest) && regular > 0
         ? Math.max(0, (1 - lowest / regular) * 100)
         : null;
-    if (!Number.isFinite(lowest)) return { lowest, rate, atLowest: false, status: "暂无史低数据" };
+    if (!Number.isFinite(lowest)) return {
+      lowest, rate, atLowest: false,
+      status: record?.historyStatus === "error" ? "史低读取失败"
+        : record?.historyStatus === "not-found" ? "暂未收录" : "暂无史低数据",
+    };
     if (!hasEffectiveDiscount(record)) return { lowest, rate: null, atLowest: false, status: "无折扣记录" };
     if (!Number.isFinite(current)) return { lowest, rate, atLowest: false, status: "现价未确认" };
     const difference = Math.round(current) - Math.round(lowest);
@@ -9246,6 +9255,9 @@
         regularPrice: record.regularPrice,
         discountRate: record.discountRate,
         dlwatcherUrl: record.dlwatcherUrl,
+        historyStatus: record.historyStatus,
+        historyError: record.historyError,
+        historyStale: record.historyStale,
       } : null,
       insight: insight ? {
         product: {
@@ -9296,19 +9308,27 @@
     label.className = "dltracker-chip-text";
     label.textContent = discounted ? `史低 ${toYen(lowest)}`
       : Number.isFinite(lowest) ? "无折扣记录"
-        : loading ? "史低读取中…" : "暂无史低数据";
+        : record?.historyStatus === "error" ? "史低读取失败"
+          : record?.historyStatus === "not-found" ? "暂未收录"
+            : loading ? "史低读取中…" : "暂无史低数据";
     history.appendChild(label);
-    if (discounted) {
-      const rate = historyPricePresentation(record, current, product).rate;
-      if (Number.isFinite(rate) && rate > 0) {
+    if (discounted || (Number.isFinite(lowest) && record?.historyStale)) {
+      const rate = discounted ? historyPricePresentation(record, current, product).rate : null;
+      if ((Number.isFinite(rate) && rate > 0) || record?.historyStale) {
         const off = document.createElement("span");
         off.className = "dltracker-off-badge";
-        off.textContent = `${Math.round(rate)}OFF`;
+        off.textContent = [Number.isFinite(rate) && rate > 0 ? `${Math.round(rate)}OFF` : "",
+          record?.historyStale ? "缓存" : ""].filter(Boolean).join(" · ");
         history.appendChild(off);
       }
     }
     history.disabled = loading || !id;
     history.title = atLowest ? "官网现价已达史低 · 查看打折记录" : "查看打折记录";
+    if (record?.historyStale) {
+      history.title = `显示上次成功的历史缓存（${record.lastChecked || "时间未知"}）；${record.historyError || "本次未取得新数据"}。点击查看打折记录。`;
+    } else if (record?.historyStatus === "error") {
+      history.title = `${record.historyError || "史低请求失败"}。点击查看具体原因。`;
+    }
     history.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -16232,42 +16252,76 @@
   }
 
   function isRetryableFetchError(error) {
-    const message =
-      error instanceof Error ? error.message : String(error ?? "");
-    return /timeout|failed|HTTP 429|HTTP 5\d{2}/i.test(message);
+    const message = String(error?.message || error || "");
+    if (["GM_API_UNAVAILABLE", "INVALID_RESPONSE", "INVALID_PRICE_RESPONSE", "REQUEST_ABORTED"].includes(error?.code) ||
+        /HTTP\s+(?:403|429)\b/i.test(message)) return false;
+    return ["REQUEST_TIMEOUT", "REQUEST_FAILED"].includes(error?.code) ||
+      /timeout|timed out|network|request failed|HTTP 5\d{2}/i.test(message);
   }
 
   function gmRequestJson(url, timeoutMs) {
     return new Promise((resolve, reject) => {
-      if (typeof GM_xmlhttpRequest !== "function") {
-        reject(new Error("GM_xmlhttpRequest is unavailable"));
+      const request = typeof GM_xmlhttpRequest === "function" ? GM_xmlhttpRequest
+        : typeof GM !== "undefined" && typeof GM?.xmlHttpRequest === "function"
+          ? GM.xmlHttpRequest.bind(GM) : null;
+      const makeError = (message, code, status) => Object.assign(new Error(message), { code, status });
+      if (!request) {
+        reject(makeError("请求接口不可用。若使用 Safari Userscripts，请重新保存脚本并打开扩展面板，待加载完成后刷新页面。", "GM_API_UNAVAILABLE"));
         return;
       }
-
-      GM_xmlhttpRequest({
+      let settled = false;
+      const fail = (error) => {
+        if (settled) return;
+        settled = true;
+        reject(error?.message ? error : makeError(String(error || "网络请求失败"), "REQUEST_FAILED"));
+      };
+      const onload = (response) => {
+        if (settled) return;
+        const status = Number(response?.status);
+        if (!Number.isFinite(status)) {
+          fail(makeError("服务返回了无法识别的响应", "INVALID_RESPONSE"));
+          return;
+        }
+        if (status < 200 || status >= 300) {
+          fail(makeError(`HTTP ${status}`, status === 0 ? "REQUEST_FAILED" : "HTTP_ERROR", status));
+          return;
+        }
+        try {
+          const body = typeof response.responseText === "string" && response.responseText.trim()
+            ? response.responseText : response.response;
+          const json = typeof body === "string" ? JSON.parse(body) : body;
+          if (!json || (Object.prototype.toString.call(json) !== "[object Object]" && !Array.isArray(json))) {
+            throw new Error("Invalid JSON response");
+          }
+          settled = true;
+          resolve(json);
+        } catch {
+          fail(makeError("服务返回格式异常，请稍后重试", "INVALID_RESPONSE"));
+        }
+      };
+      const options = {
         method: "GET",
         url,
         anonymous: true,
         timeout: timeoutMs,
+        responseType: "text",
         headers: {
           Accept: "application/json",
         },
-        onload: (response) => {
-          if (response.status < 200 || response.status >= 300) {
-            reject(new Error(`HTTP ${response.status}`));
-            return;
-          }
-          try {
-            resolve(JSON.parse(response.responseText));
-          } catch (error) {
-            reject(
-              error instanceof Error ? error : new Error("JSON parse failed"),
-            );
-          }
-        },
-        ontimeout: () => reject(new Error("Request timeout")),
-        onerror: () => reject(new Error("Request failed")),
-      });
+        onload,
+        ontimeout: () => fail(makeError("请求超时，请稍后刷新重试", "REQUEST_TIMEOUT")),
+        onerror: () => fail(makeError("网络请求失败，请稍后刷新重试", "REQUEST_FAILED")),
+        onabort: () => fail(makeError("请求已取消", "REQUEST_ABORTED")),
+      };
+      try {
+        const pending = request(options);
+        // Userscripts 的现代 API 同时有回调与 Promise；始终接住拒绝，且只结算一次。
+        if (pending && typeof pending.then === "function") {
+          void Promise.resolve(pending).then(onload, fail).catch(fail);
+        }
+      } catch (error) {
+        fail(error);
+      }
     });
   }
 
@@ -16279,10 +16333,14 @@
           buildApiUrl(rjCode),
           REQUEST_TIMEOUT_MS,
         );
-        const lowestPrice =
-          safeNumber(json?.lowestPrice?.priceInfo?.price) ?? null;
+        const lowestPrice = safeNumber(json?.lowestPrice?.priceInfo?.price);
+        if (!Number.isFinite(lowestPrice) || lowestPrice < 0 ||
+            (json?.productId && String(json.productId).toUpperCase() !== String(rjCode).toUpperCase())) {
+          throw Object.assign(new Error("史低服务未返回这个作品的有效价格记录，请稍后重试"), { code: "INVALID_PRICE_RESPONSE" });
+        }
         return {
           rjCode,
+          historyStatus: "ok",
           title:
             typeof json?.productName === "string"
               ? json.productName
@@ -16305,10 +16363,22 @@
           continue;
         }
 
-        console.warn(`[${APP_NAME}] fetch ${rjCode} failed:`, error);
+        const message = String(error?.message || error || "");
+        const notFound = error?.status === 404 || /^HTTP 404$/.test(message);
+        const historyError = error?.code === "GM_API_UNAVAILABLE" ? `史低${message}`
+          : /HTTP\s+403\b/.test(message) ? "史低服务拒绝访问（HTTP 403），请稍后重试"
+            : /HTTP\s+429\b/.test(message) ? "史低服务请求过于频繁（HTTP 429），请稍后重试"
+              : /HTTP\s+5\d{2}\b/.test(message) ? "史低服务暂时不可用，请稍后重试"
+                : error?.code === "INVALID_PRICE_RESPONSE" ? message
+                  : ["INVALID_RESPONSE", "REQUEST_TIMEOUT", "REQUEST_FAILED", "REQUEST_ABORTED"].includes(error?.code) ? `史低${message}`
+                  : /timeout|timed out/i.test(message) ? "史低请求超时，请稍后刷新重试"
+                    : "史低请求失败，请检查扩展权限或网络后刷新重试";
+        if (!notFound) console.warn(`[${APP_NAME}] fetch ${rjCode} failed:`, error);
         return {
           rjCode,
           lowestPrice: null,
+          historyStatus: notFound ? "not-found" : "error",
+          ...(notFound ? {} : { historyError }),
           dlwatcherUrl: buildDlwatcherPageUrl(rjCode),
         };
       }
@@ -16317,6 +16387,8 @@
     return {
       rjCode,
       lowestPrice: null,
+      historyStatus: "error",
+      historyError: "史低请求失败，请稍后刷新重试",
       dlwatcherUrl: buildDlwatcherPageUrl(rjCode),
     };
   }
@@ -16366,10 +16438,24 @@
 
     let fetched = null;
     let resolvedRjCode = rjCode;
+    let failure = null;
+    const rememberFailure = (item) => {
+      const historyStatus = item?.historyStatus === "not-found" ? "not-found" : "error";
+      // 一个请求失败时，另一编号的404不能把整体结果改称“未收录”。
+      if (!failure || (historyStatus === "error" && failure.historyStatus !== "error")) {
+        failure = {
+          historyStatus,
+          historyError: item?.historyError || (historyStatus === "not-found"
+            ? "DLwatcher 暂未收录该作品" : "史低读取失败，请稍后重试"),
+        };
+      }
+    };
+    const usablePrice = (item) => Number.isFinite(item?.lowestPrice) && item.lowestPrice >= 0 &&
+      item.historyStatus !== "error" && item.historyStatus !== "not-found";
 
     for (const code of queryCodes) {
       const cached = await getReusablePriceRecord(code);
-      if (cached && priceRecordSourceCode(cached) === code && hasDlwatcherCreatorData(cached)) {
+      if (usablePrice(cached) && priceRecordSourceCode(cached) === code && hasDlwatcherCreatorData(cached)) {
         fetched = {
           rjCode: code,
           title: cached.title,
@@ -16386,17 +16472,26 @@
       }
 
       const item = await fetchPriceFromDlwatcher(code);
-      if (item.lowestPrice === null) continue;
+      if (!usablePrice(item)) {
+        rememberFailure(item);
+        continue;
+      }
       fetched = item;
       resolvedRjCode = code;
       break;
     }
 
     if (!fetched && typeof resolveFallbackRjCode === "function") {
-      const resolved = await resolveFallbackRjCode();
+      let resolved;
+      try {
+        resolved = String(await resolveFallbackRjCode() || "").toUpperCase();
+      } catch (error) {
+        rememberFailure({ historyStatus: "error", historyError: error instanceof Error ? error.message : String(error) });
+      }
       if (isValidRjCode(resolved) && !queryCodes.includes(resolved)) {
+        pushCode(resolved);
         const cached = await getReusablePriceRecord(resolved);
-        if (cached && priceRecordSourceCode(cached) === String(resolved).toUpperCase() && hasDlwatcherCreatorData(cached)) {
+        if (usablePrice(cached) && priceRecordSourceCode(cached) === resolved && hasDlwatcherCreatorData(cached)) {
           fetched = {
             rjCode: resolved,
             title: cached.title,
@@ -16412,25 +16507,39 @@
           resolvedRjCode = resolved;
         } else {
           const item = await fetchPriceFromDlwatcher(resolved);
-          if (item.lowestPrice !== null) {
+          if (usablePrice(item)) {
             fetched = item;
             resolvedRjCode = resolved;
-          }
+          } else rememberFailure(item);
         }
       }
     }
 
     if (!fetched) {
-      if (existing) {
-        const next = {
-          ...existing,
-          lastChecked: nowIso(),
-          updatedAt: nowIso(),
-        };
-        await upsertPriceRecord(next);
-        return next;
+      // 只回退到本次确认可查询的同语言来源；旧跨语言记录不能借来充数。
+      const existingSource = priceRecordSourceCode(existing);
+      let sameLanguageSource = existing && queryCodes.includes(existingSource);
+      if (existing && !sameLanguageSource) {
+        // 普通列表未必传入父编号，但已经取得的官方译者关系仍可证明旧来源同语言。
+        const knownProduct = dealInsightById.get(String(rjCode).toUpperCase())?.product;
+        const raw = loadDealCache().metadata?.[String(rjCode).toUpperCase()]?.raw;
+        const info = knownProduct?.translationInfo || knownProduct?.raw?.translation_info || raw?.translation_info;
+        const translation = typeof info === "string" ? parseTranslationInfo(info) : info;
+        sameLanguageSource = Boolean(translation?.is_child &&
+          String(translation.parent_workno || "").toUpperCase() === existingSource);
       }
-      return null;
+      const reusable = sameLanguageSource ? existing : null;
+      const validOldPrice = Number.isFinite(reusable?.lowestPrice) && reusable.lowestPrice >= 0;
+      return {
+        ...(reusable || {}),
+        rjCode,
+        title: reusable?.title || title || rjCode,
+        currentPrice: Number.isFinite(currentPrice) ? currentPrice : reusable?.currentPrice,
+        lowestPrice: validOldPrice ? reusable.lowestPrice : null,
+        dlwatcherUrl: reusable?.dlwatcherUrl || buildDlwatcherPageUrl(rjCode),
+        ...(failure || { historyStatus: "error", historyError: "史低读取失败，请稍后重试" }),
+        historyStale: validOldPrice,
+      };
     }
 
     const favoriteSet = new Set(await listFavoriteCodes());
@@ -16453,6 +16562,9 @@
       discountRate: keepPreviousLowest ? previous.discountRate : fetched.discountRate,
       voiceActors: fetched.voiceActors ?? existing?.voiceActors ?? [],
       saleHistory: fetched.saleHistory || previous?.saleHistory,
+      historyStatus: "ok",
+      historyError: undefined,
+      historyStale: false,
       lastChecked: nowIso(),
       dlwatcherUrl: fetched.dlwatcherUrl,
       isFavorite: Boolean(existing?.isFavorite || favoriteSet.has(rjCode)),
@@ -16566,17 +16678,8 @@
     const prices = await batchFetchPrices(staleCodes);
     for (const rjCode of staleCodes) {
       const fetched = prices.get(rjCode);
-      if (!fetched || fetched.lowestPrice === null) {
-        const rec = await getPriceRecord(rjCode);
-        if (rec) {
-          await upsertPriceRecord({
-            ...rec,
-            lastChecked: nowIso(),
-            updatedAt: nowIso(),
-          });
-        }
-        continue;
-      }
+      if (!Number.isFinite(fetched?.lowestPrice) || fetched.lowestPrice < 0 ||
+        fetched.historyStatus === "error" || fetched.historyStatus === "not-found") continue;
 
       const existing = await getPriceRecord(rjCode);
       const record = {
@@ -17027,8 +17130,13 @@
 
   async function cleanExpiredCache() {
     const nonFavorites = await listNonFavoriteRecords();
+    const retentionMs = 30 * 24 * 60 * 60 * 1000;
     for (const record of nonFavorites) {
-      if (!isCacheFresh(record)) {
+      const age = Date.now() - new Date(record.lastChecked).getTime();
+      const recentValidHistory = Number.isFinite(record.lowestPrice) && record.lowestPrice >= 0 &&
+        Number.isFinite(age) && age <= retentionMs;
+      // 24小时后仍需要刷新，但先保留最近30天的成功值供网络失败时回退。
+      if (!isCacheFresh(record) && !recentValidHistory) {
         await deletePriceRecord(record.rjCode);
       }
     }

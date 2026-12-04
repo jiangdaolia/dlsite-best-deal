@@ -92,6 +92,28 @@ class Element {
   fire(type) { this.listeners.get(type)?.({ preventDefault() {}, stopPropagation() {} }); }
 }
 
+test("请求失败与未收录明确区分，有旧史低时保留金额并标缓存", () => {
+  const opened = [];
+  const api = load(["historyPricePresentation", "createCompactPriceTags"], {
+    document: { createElement: tag => new Element(tag) }, UI_CLASSNAME: "dltracker",
+    openSaleHistoryDialog: id => opened.push(id),
+  });
+  const failed = { rjCode: "RJ01472977", lowestPrice: null, historyStatus: "error", historyError: "Userscripts 请求接口不可用" };
+  const card = api.createCompactPriceTags(failed);
+  assert.match(card.textContent, /史低读取失败/);
+  assert.doesNotMatch(card.textContent, /暂无史低|无折扣记录/);
+  assert.match(card.querySelector(".dltracker-history-chip").title, /Userscripts/);
+  card.querySelector(".dltracker-history-chip").fire("click");
+  assert.deepEqual(opened, [failed.rjCode]);
+  assert.equal(api.historyPricePresentation(failed, 800).status, "史低读取失败");
+  assert.match(api.createCompactPriceTags({ ...failed, historyStatus: "not-found", historyError: undefined }).textContent, /暂未收录/);
+  const cached = api.createCompactPriceTags({ ...failed, lowestPrice: 198, regularPrice: 1980,
+    discountRate: 90, historyStale: true, lastChecked: "2026-12-01T00:00:00Z" });
+  assert.match(cached.textContent, /史低 198円/);
+  assert.match(cached.textContent, /90OFF · 缓存/);
+  assert.match(cached.querySelector(".dltracker-history-chip").title, /2026-12-01/);
+});
+
 test("官网现价在前原价在后仍读折后价，原价独立解析且排除注入价签", () => {
   const item = new Element("li");
   const wrap = new Element("div", "n_work_price_wrap");

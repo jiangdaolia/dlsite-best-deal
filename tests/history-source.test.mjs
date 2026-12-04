@@ -18,6 +18,7 @@ function harness(existing, { cached = new Map(), remote = new Map() } = {}) {
   const requests = [];
   const box = {
     STORE_PRICES: "prices", nowIso: () => "2026-12-01T12:00:00Z",
+    dealInsightById: new Map(), loadDealCache: () => ({ metadata: {} }),
     getPriceRecord: async id => records.get(id),
     storePut: async (_store, record) => records.set(record.rjCode, record),
     getReusablePriceRecord: async id => cached.get(id),
